@@ -28,6 +28,30 @@ The first **Start Hunt** plays a 48-second story about the abandoned pup. Press 
 | Enter the wolf shop | R | Shop |
 | Pause | Escape or P | Pause icon |
 
+## Blind mode
+
+Press **F2** at any time, or **B** on the title screen, to play by ear. The picture stays exactly the same, so sighted people can watch or play along. The mode is off again after a reload.
+
+Animals, hunters, the barbecue, the shop and other things in the world make sounds from their real direction and distance. Sounds behind you are duller. The game speaks its on-screen messages, and menus work with the up and down arrows and Enter. Use headphones. The first hunt includes a short spoken tutorial.
+
+| Key | Action |
+| --- | --- |
+| 1 to 8 | Track the nearest prey, threat, lone wolf, barbecue, shop, loot, tree cover or territory. Press again for the next one |
+| 0 | Stop tracking |
+| X | Turn toward the tracked target. Hold to stay on it |
+| N | Where the tracked target is |
+| I | What is around you |
+| K / L / O | Health, stamina and lowest pack food / heading and biome / progress and territory in hectares |
+| J | Hear each packmate’s food level during play or pause |
+| Comma / Period | Older / newer message |
+| Control | Stop speech |
+| Page Up / Page Down | Faster / slower speech |
+| F1 | Pause and read all keys |
+| F3 | Switch between the browser voice and your screen reader |
+| F4 | Learn the sounds |
+
+Blind mode releases the mouse and uses the arrow keys for turning. Press **F2** to turn it off, then click the forest to resume mouse look. In the shop, focus an item to hear its price and bonus. When a packmate runs low on food or starts starving, you’ll hear a warning.
+
 ## Your first hunt
 
 Face the stag in the opening glade and hold **W + Shift + Space**. Chase assist steers toward a nearby target when you sprint forward while holding bite. Strafe to steer manually or disable assist in Settings. Stop moving once prey falls and keep holding bite for three seconds to eat. A hare or doe takes one hit, a stag takes two. An unsuspecting bear can be brought down in one bite if you stalk up from behind. An alerted bear takes four bites and can maul you.
@@ -80,7 +104,8 @@ Each day and night lasts three minutes combined at normal speed. The first night
 - `npm test` runs deterministic survival, combat, sighting, audio and mesh tests.
 - `npm run test:browser` exercises a chase, bites, feeding, hunter damage, territory, pause, restart and touch controls.
 - `npm run test:wild` exercises the expanded controls, stages encounters in the running renderer and checks the end screen, best time, Bigfoot, paw sounds, courtship music through pause and a shop purchase through reload. It saves diagnostic frames in `/tmp/frost-wild`.
-- Both browser suites require a running dev server and installed Chrome. They disable pointer lock before navigating and use headless pages.
+- `npm run test:blind` plays blind mode in a muted browser and checks speech, tracking, a hunt by ear, and that the picture does not change.
+- The browser suites require a running dev server and installed Chrome. They disable pointer lock before navigating and use headless pages.
 - `npm run build` writes a static production bundle to `dist/`.
 
-The simulation is independent of Three.js. The renderer uses instanced scenery, layered fur, articulated characters, shadowed lighting, a mountain panorama and procedural weather. Workers prepare wildlife meshes while the title screen is open. Web Audio generates sound effects and the original courtship cue. Paw sounds follow the distance travelled and change with gait and injury. See [ART.md](ART.md) for artwork details.
+The simulation is independent of Three.js. The renderer uses instanced scenery, layered fur, articulated characters, shadowed lighting, a mountain panorama and procedural weather. Workers prepare wildlife meshes while the title screen is open. Web Audio generates most sound effects. The story narration and the blind mode sounds in `public/audio` were made with ElevenLabs. The courtship cue is synthesized in the browser. Paw sounds follow the distance travelled and change with terrain, gait and injury. See [ART.md](ART.md) for artwork details.

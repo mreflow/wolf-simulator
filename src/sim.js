@@ -24,6 +24,13 @@ export const height = (x, z) =>
   0.08 * sin(0.64 * x) * cos(0.43 * z)
 const dist = (a, b) => hypot(a.x - b.x, a.z - b.z)
 export const direction = (a, b) => atan2(b.x - a.x, a.z - b.z)
+// The spoken scent warning and prey AI must agree at the edge of detection.
+export const canSmellWolf = (
+  game,
+  prey,
+  d = dist(game.wolf, prey),
+  to = direction(prey, game.wolf),
+) => !game.hidden && d < 16 && cos(game.wind - to) < -0.86
 export const angle = (a) => atan2(sin(a), cos(a))
 export function terrain() {
   const random = seedRandom(310),
@@ -68,6 +75,7 @@ export class Hunt {
       this.steps =
         0
     this.events = []
+    this.messages = []
     this.tracks = []
     this.wind = 1.14
     this.feed = 0
@@ -256,6 +264,7 @@ export class Hunt {
   }
   say(text) {
     this.note = text
+    this.messages.push(text)
     this.feedback = 1.55
   }
   assist(dt) {
@@ -853,7 +862,7 @@ export class Hunt {
         }
       } else {
         const range = this.stalk ? 4.5 : this.sprint ? 16 : 9
-        const smells = cos(this.wind - to) < -0.86 && d < 16
+        const smells = canSmellWolf(this, a, d, to)
         const aware =
           !this.hidden &&
           (smells || (d < range * (facing ? 1.28 : 0.83) && this.clear(p, a)))

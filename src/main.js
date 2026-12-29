@@ -7,6 +7,7 @@ import { $, icon, hud, flurry, timer } from './interface.js'
 import { Hunt, clamp } from './sim.js'
 import { createWorld } from './world.js'
 import { footfall, sound, volume, quiet, pulse } from './sound.js'
+import { createBlind } from './blind.js'
 
 let account = wallet()
 try {
@@ -72,12 +73,30 @@ function save() {
   $('audio').innerHTML = icon(
     settings.muted || !settings.volume ? 'mute' : 'sound',
   )
+  const level = settings.muted ? 0 : settings.volume / 100
   volume(
-    settings.muted || (state !== 'play' && state !== 'intro')
+    state !== 'play' && state !== 'intro'
       ? 0
-      : settings.volume / 100,
+      : // Leave headroom for the positional sounds.
+        level * (blind.on && state === 'play' ? 0.6 : 1),
   )
+  blind.level(level)
 }
+const blind = createBlind({
+  settings,
+  state: () => state,
+  game: () => game,
+  best: () => previousBest,
+  pause,
+  changed() {
+    if (blind.on) {
+      drag = null
+      keys.delete('Mouse')
+      if (document.pointerLockElement) document.exitPointerLock()
+    }
+    save()
+  },
+})
 $('audio').innerHTML = icon(
   settings.muted || !settings.volume ? 'mute' : 'sound',
 )
@@ -90,7 +109,7 @@ $('full').onclick = async () => {
   else await document.documentElement.requestFullscreen()
 }
 $('full').hidden = !document.fullscreenEnabled
-function screen(next) {
+function screen(next, fresh) {
   state = next
   if (next !== 'play') quiet()
   const home = next === 'title',
@@ -111,10 +130,12 @@ function screen(next) {
   $('shop').hidden = next !== 'shop'
   $('overlay').hidden = home || play || next === 'shop' || next === 'intro'
   if (!play && document.pointerLockElement) document.exitPointerLock()
+  blind.screen(next, fresh)
 }
 function lock() {
   if (
     !coarse &&
+    !blind.on &&
     !document.pointerLockElement &&
     world.canvas.requestPointerLock
   ) {
@@ -128,6 +149,7 @@ async function load(button) {
   try {
     // Keep the title visible until textures, models and the first frame are ready.
     state = 'entering'
+    blind.loading(!introSeen() || button === $('story'))
     button.classList.add('entering')
     button.innerHTML = icon('paw') + 'Entering forest'
     $('title').inert = true
@@ -162,7 +184,7 @@ function unavailable(e) {
 async function tell(next, button) {
   if (state !== 'title' || !(await load(button))) return
   try {
-    intro ||= createIntro(world)
+    intro ||= createIntro(world, blind.caption)
     afterIntro = next
     game = null
     screen('intro')
@@ -192,7 +214,7 @@ async function play(fresh) {
     return
   }
   if (fresh) previousBest = best
-  screen('play')
+  screen('play', fresh)
   save()
   lock()
   previous = performance.now()
@@ -346,12 +368,17 @@ $('story').onclick = () => tell(home, $('story'))
 $('intro-skip').onclick = endIntro
 $('pause').onclick = pause
 document.addEventListener('pointerlockchange', () => {
+  if (blind.on) {
+    if (document.pointerLockElement) document.exitPointerLock()
+    return
+  }
   if (!document.pointerLockElement && state === 'play') pause()
 })
 window.addEventListener('blur', () => {
   if (state === 'play') pause()
 })
 window.addEventListener('keydown', (e) => {
+  if (!e.metaKey && blind.key(e)) return e.preventDefault()
   if (e.metaKey || e.key === 'Meta') {
     taps.clear()
     keys.clear()
@@ -406,7 +433,10 @@ window.addEventListener('keydown', (e) => {
   if (e.code === 'Space') game.attack()
   if (e.code === 'KeyQ') sound('scent')
 })
-window.addEventListener('keyup', (e) => keys.delete(e.code))
+window.addEventListener('keyup', (e) => {
+  keys.delete(e.code)
+  blind.release(e)
+})
 function look(dx, dy) {
   if (game.courtship) return
   const f = settings.sensitivity * 0.000042
@@ -427,7 +457,7 @@ $('forest').addEventListener(
   { passive: false },
 )
 $('forest').onpointerdown = (e) => {
-  if (state !== 'play') return
+  if (state !== 'play' || blind.on) return
   if (e.pointerType === 'mouse') {
     if (!document.pointerLockElement && world.canvas.requestPointerLock) lock()
     else if (e.button === 0) {
@@ -438,11 +468,13 @@ $('forest').onpointerdown = (e) => {
   drag = { id: e.pointerId, x: e.clientX, y: e.clientY }
 }
 window.addEventListener('mousemove', (e) => {
-  if (state === 'play' && document.pointerLockElement)
+  // A brushed trackpad must not turn a player who steers by ear.
+  if (state === 'play' && document.pointerLockElement && !blind.on)
     look(e.movementX, e.movementY)
 })
 window.addEventListener('pointermove', (e) => {
   if (
+    !blind.on &&
     drag?.id === e.pointerId &&
     state === 'play' &&
     !document.pointerLockElement
@@ -512,6 +544,7 @@ function frame(now) {
   if (state === 'play') {
     $('unlock').hidden =
       coarse ||
+      blind.on ||
       !!document.pointerLockElement ||
       !world.canvas.requestPointerLock
     const input = {
@@ -534,6 +567,7 @@ function frame(now) {
       (key('ArrowRight') - key('ArrowLeft')) * dt * 980,
       (key('ArrowDown') - key('ArrowUp')) * dt * 620,
     )
+    blind.steer(dt, key('ArrowRight') || key('ArrowLeft'))
     for (let elapsed = 0; elapsed < dt; elapsed += 1 / 60)
       game.tick(Math.min(1 / 60, dt - elapsed), input)
     if (dt > 0) taps.clear()
@@ -543,6 +577,7 @@ function frame(now) {
     game.events.splice(0).forEach(sound)
     world.render(game, dt, settings)
     hud(game, world, coarse, previousBest)
+    blind.frame(dt, game.messages.splice(0))
     if (game.end) end()
     else if (game.shopping) {
       screen('shop')

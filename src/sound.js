@@ -2,6 +2,31 @@ import { strideAt } from './wildlife/wolf-gait.js'
 import { pawStep, pawRate } from './paws.js'
 import { cueStart, renderRomance } from './romance.js'
 let ac, master, buffer
+/** The shared audio context. Call from a click or key press first. */
+export function audio() {
+  if (!ac) open()
+  return ac
+}
+const clips = new Map()
+/** Fetches and decodes a recording once. Resolves to null if it is missing. */
+export function clip(name) {
+  if (!clips.has(name))
+    clips.set(
+      name,
+      fetch('/audio/' + name + '.mp3')
+        .then((r) => {
+          if (!r.ok) throw new Error(r.status + ' for ' + name)
+          return r.arrayBuffer()
+        })
+        .then((data) => audio().decodeAudioData(data))
+        .catch((e) => {
+          console.warn('Sound unavailable:', name, e)
+          clips.delete(name)
+          return null
+        }),
+    )
+  return clips.get(name)
+}
 function noise(hz, duration, volume, delay = 0, pan = 0) {
   if (!ac) return
   const src = ac.createBufferSource(),
@@ -28,16 +53,18 @@ function noise(hz, duration, volume, delay = 0, pan = 0) {
   src.stop(t + duration)
   return filter
 }
+function open() {
+  ac = new AudioContext()
+  master = ac.createGain()
+  // Silent until a screen asks for sound.
+  master.gain.value = 0
+  master.connect(ac.destination)
+  buffer = ac.createBuffer(1, ac.sampleRate * 8, ac.sampleRate)
+  const samples = buffer.getChannelData(0)
+  for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
+}
 export function volume(level) {
-  if (!ac) {
-    ac = new AudioContext()
-    master = ac.createGain()
-    master.connect(ac.destination)
-    buffer = ac.createBuffer(1, ac.sampleRate * 8, ac.sampleRate)
-    const samples = buffer.getChannelData(0)
-    for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-  }
-  ac.resume()
+  audio().resume()
   master.gain.setTargetAtTime(level, ac.currentTime, 0.035)
 }
 const surfaces = []
@@ -192,6 +219,24 @@ function score(scene) {
   playing.buffer = cue
   playing.connect(master)
   playing.start(0, offset)
+}
+let teller,
+  telling = 0
+/** Reads one line of the story, or falls silent without a number. */
+export async function narrate(line) {
+  const turn = ++telling
+  teller?.stop()
+  teller = null
+  if (!line || !ac) return
+  const take = await clip('story/' + line)
+  // The film may have moved on while the first take was loading.
+  if (!take || turn !== telling) return
+  const gain = ac.createGain()
+  gain.gain.value = 1.5
+  teller = ac.createBufferSource()
+  teller.buffer = take
+  teller.connect(gain).connect(master)
+  teller.start()
 }
 export function quiet() {
   stopCue()

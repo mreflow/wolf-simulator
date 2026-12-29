@@ -41,6 +41,7 @@ export function openStore(account, save, close) {
             ? 'Owned'
             : price(i.cost)
       row.dataset.id = i.id
+      row.setAttribute('aria-description', i.perk)
       row.innerHTML =
         '<i style="--sample:' +
         i.color +

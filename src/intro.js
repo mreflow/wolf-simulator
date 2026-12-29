@@ -1,7 +1,7 @@
 import './intro.css'
 import { $ } from './interface.js'
 import { createStage, shots } from './intro-scenes.js'
-import { sound, pulse } from './sound.js'
+import { clip, narrate, sound, pulse } from './sound.js'
 
 const key = 'frostpine.intro'
 let seen = false
@@ -18,6 +18,7 @@ function remember() {
 export const skips = (code) =>
   ['Escape', 'Space', 'Enter', 'NumpadEnter'].includes(code)
 
+const story = shots.flatMap((shot) => shot.lines)
 const calm = matchMedia('(prefers-reduced-motion: reduce)')
 const bars = shots.map((shot) => {
   const bar = document.createElement('i')
@@ -28,7 +29,7 @@ const bars = shots.map((shot) => {
 })
 
 /** Plays the backstory on the ridge. The caller owns state and what follows. */
-export function createIntro(world) {
+export function createIntro(world, spoken = () => {}) {
   let stage, line, label
   function caption(next) {
     if (next === line) return
@@ -37,6 +38,8 @@ export function createIntro(world) {
     box.classList.toggle('shown', !!next)
     // Leave the words in place while they fade out.
     if (!next) return
+    narrate(story.indexOf(next) + 1)
+    spoken(next[2])
     $('intro-chapter').textContent = next[1]
     $('intro-line').textContent = next[2]
   }
@@ -49,6 +52,7 @@ export function createIntro(world) {
     start() {
       stage = createStage(world.objects, sound)
       line = null
+      story.forEach((_, i) => clip('story/' + (i + 1)))
       $('intro-caption').classList.remove('shown')
       $('intro-line').textContent = $('intro-chapter').textContent = ''
       $('intro-fade').style.opacity = 1
@@ -83,6 +87,7 @@ export function createIntro(world) {
     },
     stop() {
       stage = null
+      narrate()
       remember()
     },
   }
