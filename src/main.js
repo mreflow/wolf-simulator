@@ -182,7 +182,9 @@ async function play(fresh) {
   if (state === 'entering' || !(await load($('start')))) return
   try {
     if (fresh) {
-      game = new Hunt(world.objects, Math.random, account)
+      account.bones = 0
+      saveGear()
+      game = new Hunt(null, Math.random, account)
       world.render(game, 0, settings)
     }
   } catch (e) {
@@ -224,7 +226,7 @@ function guide() {
         ['Mark anywhere', 'Hold drop'],
         ['Wolf vision / camera', 'Heat / View'],
         ['Dig / howl', 'Hold Dig / Howl'],
-        ['Eat / drink', 'Grill / Drink'],
+        ['Eat at camp', 'Grill'],
         ['Grow pack', 'Mate'],
         ['Enter wolf shop', 'Shop'],
       ]
@@ -238,7 +240,7 @@ function guide() {
         ['Zoom in third person', 'Scroll'],
         ['Wolf vision', 'Hold F'],
         ['Howl / dig', 'H / hold B'],
-        ['Grill / whiskey', 'E'],
+        ['Eat at camp', 'E'],
         ['Mate / enter shop', 'G / R'],
         ['Look without mouse', 'Arrows'],
         ['Pause', 'Esc or P'],
@@ -246,7 +248,7 @@ function guide() {
   dialog(
     'guide',
     'How to play',
-    '<p>Beat your survival time. Stalk into the wind, then sprint and hold bite. Keep holding for three seconds to feed and heal. Ambush a bear from behind while stalking or face its claws.</p><p>The minimap grows with your territory. Use scent vision for the entire ridge. Purple diamonds mark lone wolves. Approach in wolf form and mate to start a family. Pups mark territory and defend the family immediately. Adults also help hunt prey. A wounded packmate retreats briefly. Gold leads to prey, red warns of danger and blue shows your territory. Mark ground or a fallen hunter to expand it. Your land slows hunger and restores stamina faster. Howl for 14 seconds of faster running. Thermal vision slows time.</p><p>Walk over a fallen hunter to collect a bone, including on pack kills. Find the wolf shop northeast of the clearing (S on your map) to try on and buy hats and outfits. Your bones and gear carry over between hunts. Eat at the grill northwest of the clearing. Bleeding draws snow sharks. A fresh hunter takedown distracts them for 12 seconds. Eat to heal before they return. One in four hunters carries whiskey. Drink for 15 seconds of invincibility and double damage. A second bottle within 45 seconds doubles your vision around hunters’ legs. Stars rise at 1, 4, 8, 14 and 21 points. After the first star, pack kills count half. Hide to lower your pursuit level. Five stars bring gunships and snowmobiles.</p><p>Dig while still to hide and warm up. Move to emerge. Use trees to escape UFOs and helicopters. A full moon turns you human until dawn. Hunters leave you alone in human form but can still target the pack.</p>' +
+    '<p>Beat your survival time. Stalk into the wind, then sprint and hold bite. Keep holding for three seconds to feed and heal. Ambush a bear from behind while stalking or face its claws.</p><p>The minimap grows with your territory. Hold scent vision for a map that grows as you explore. Each hunt generates a new wilderness beyond the glade. Purple diamonds mark lone wolves. Approach in wolf form and mate to start a family. Pups mark territory. The whole pack hunts, defends you and shares kills. Large packs need more prey. Pause to check each wolf’s food before anyone starves. Gold leads to prey, red warns of danger and blue shows your territory. Mark ground or a fallen hunter to expand it. Your land slows hunger and restores stamina faster. Howl for 14 seconds of faster running. Thermal vision slows time.</p><p>Walk over a fallen hunter to collect a bone, including on pack kills. Find the wolf shop northeast of the clearing (S on your map) to try on and buy hats and outfits. Each item grants a bonus in wolf form. Keep your gear between hunts and spend your bones before the round ends. Eat at the grill northwest of the clearing. Bleeding draws snow sharks. A fresh hunter takedown distracts them for 12 seconds. Eat to heal before they return. One in four hunters carries whiskey. Walk over a bottle for 15 seconds of invincibility and double damage. A second bottle within 45 seconds doubles your vision around hunters’ legs. Stars rise at 1, 4, 8, 14 and 21 points. After the first star, pack kills count half. Hide to lower your pursuit level. Three stars bring automatic rifles. Five bring helicopters and snowmobiles.</p><p>Dig while still to hide and warm up. Move to emerge. Use trees to escape UFOs and helicopters. A full moon turns you human until dawn. Hunters leave you alone in human form but can still target the pack.</p>' +
       controls
         .map(([a, b]) => '<div class="row">' + a + '<kbd>' + b + '</kbd></div>')
         .join(''),
@@ -295,13 +297,34 @@ function results() {
     ' · Marked ' +
     game.marks +
     '<br>Territory ' +
-    game.territory.toFixed(1) +
-    '%</p>'
+    game.territory.toFixed(2) +
+    ' ha · Pack meals ' +
+    game.packMeals +
+    ' · Lost ' +
+    game.lost +
+    '</p>'
   )
 }
 function pause() {
   remember()
-  dialog('pause', 'Paused', results(), [
+  const family = game.wolves.filter((a) => a.member)
+  const roster = family.length
+    ? '<div id="roster"><small>Pack food</small>' +
+      family
+        .map(
+          (a) =>
+            '<div><span>' +
+            a.name +
+            '</span><meter min="0" max="100" low="25" high="60" optimum="100" value="' +
+            a.food +
+            '"></meter><span>' +
+            (a.food <= 0 ? 'Starving' : Math.ceil(a.food) + '%') +
+            '</span></div>',
+        )
+        .join('') +
+      '</div>'
+    : ''
+  dialog('pause', 'Paused', results() + roster, [
     ['Resume', () => play(false)],
     ['How to play', guide],
     ['Settings', options],

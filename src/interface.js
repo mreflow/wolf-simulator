@@ -1,3 +1,4 @@
+import { regions } from './land.js'
 import { courtshipLength } from './pack.js'
 import { shop } from './trade.js'
 import { radar } from './radar.js'
@@ -175,10 +176,11 @@ export function hud(game, world, touch, best) {
                   ? 'Dawn'
                   : 'Clear'),
   )
+  text('region', regions[game.zone || 0])
   text(
     'domain',
-    game.territory.toFixed(1) +
-      '% territory  ·  ' +
+    game.territory.toFixed(2) +
+      ' ha territory  ·  ' +
       game.count +
       (game.count === 1 ? ' meal' : ' meals'),
   )
@@ -214,10 +216,22 @@ export function hud(game, world, touch, best) {
     }
   }
   const tags = []
+  const family = game.wolves.filter((a) => a.member)
+  const low = Math.min(...family.map((a) => Math.ceil(a.food)))
+  $('pack').classList.toggle('hungry', low <= 25)
+  const eating = family.filter((a) => a.feeding).length
+  $('hud').classList.toggle('dining', !!eating && !scene)
   text(
     'pack',
     game.packCount
-      ? 'Pack ' + (game.packCount + 1) + '  ·  Pup marks ' + game.pupMarks
+      ? 'Pack ' +
+          (game.packCount + 1) +
+          '  ·  ' +
+          (eating
+            ? eating + ' eating'
+            : low <= 0
+              ? 'Starving!'
+              : 'Lowest food ' + low + '%')
       : '',
   )
   text(
@@ -254,38 +268,33 @@ export function hud(game, world, touch, best) {
         ? 'In the den'
         : w.pull > 0
           ? 'UFO pulling  ·  Run under trees'
-          : game.pickup
-            ? touch
-              ? 'Tap Drink  ·  Whiskey'
-              : 'E  ·  Drink whiskey'
-            : game.sharks.length
-              ? game.bait
-                ? 'Sharks on hunter  ·  Eat to heal'
-                : game.sharks.some((s) => s.phase === 'circle')
-                  ? 'Snow shark  ·  Dodge sideways'
-                  : 'Snow sharks  ·  Eat to heal'
-              : game.bleed > 28
-                ? 'Blood in the snow  ·  Find food'
-                : game.heli && !game.human && !game.cover
-                  ? 'Air patrol  ·  Find trees'
-                  : game.ufo && !game.cover
-                    ? 'UFO  ·  Find trees'
-                    : game.cold > 70
-                      ? 'Freezing  ·  Dig or find fire'
-                      : game.storm > 0.4
-                        ? 'Dig to shelter'
-                        : game.time < 7
-                          ? touch
-                            ? 'Tap bolt · Hold paw to bite'
-                            : 'Shift to sprint · Hold Space to bite'
-                          : '',
+          : game.sharks.length
+            ? game.bait
+              ? 'Sharks on hunter  ·  Eat to heal'
+              : game.sharks.some((s) => s.phase === 'circle')
+                ? 'Snow shark  ·  Dodge sideways'
+                : 'Snow sharks  ·  Eat to heal'
+            : game.bleed > 28
+              ? 'Blood in the snow  ·  Find food'
+              : game.heli && !game.human && !game.cover
+                ? 'Air patrol  ·  Find trees'
+                : game.ufo && !game.cover
+                  ? 'UFO  ·  Find trees'
+                  : game.cold > 70
+                    ? 'Freezing  ·  Dig or find fire'
+                    : game.storm > 0.4
+                      ? 'Dig to shelter'
+                      : game.time < 7
+                        ? touch
+                          ? 'Tap bolt · Hold paw to bite'
+                          : 'Shift to sprint · Hold Space to bite'
+                        : '',
   )
-  $('map').style.setProperty('--growth', Math.min(1, game.territory / 27))
+  $('map').style.setProperty('--growth', Math.min(1, game.territory / 1.5))
   radar($('map'), game)
   $('hud').classList.toggle('burrow', game.hidden)
   $('hud').classList.toggle('vision', game.vision)
-  $('grill').hidden = !game.atCamp && !game.pickup
-  text('grill', game.pickup ? 'Drink' : 'Grill')
+  $('grill').hidden = !game.atCamp
   for (const { point, name, tag } of landmarks) {
     const d = Math.hypot(point.x - w.x, point.z - w.z)
     const v = world.project(point, 2.67)
@@ -309,11 +318,15 @@ export function hud(game, world, touch, best) {
   text(
     'threat',
     game.danger
-      ? game.danger.reload
-        ? 'Hunter reloading'
-        : game.danger.aimAt?.member
-          ? 'Hunter aiming at ' + game.danger.aimAt.name
-          : 'Hunter aiming  ·  Take cover'
+      ? game.danger.rounds
+        ? 'Burst  ·  Take cover'
+        : game.danger.reload
+          ? 'Hunter reloading'
+          : game.danger.aimAt?.member
+            ? 'Hunter aiming at ' + game.danger.aimAt.name
+            : game.danger.automatic
+              ? 'Automatic rifle  ·  Take cover'
+              : 'Hunter aiming  ·  Take cover'
       : w.food < 15
         ? 'Hungry  ·  Find prey'
         : '',
@@ -331,7 +344,8 @@ export function hud(game, world, touch, best) {
   $('message').style.setProperty('--progress', Math.round(progress * 100) + '%')
   $('hud').classList.toggle('running', !!game.sprint)
   const breath = (game.time % 3.6) / 1.8
-  $('breath').style.opacity = breath > 1 ? 0 : 0.28 * Math.sin(breath * Math.PI)
+  $('breath').style.opacity =
+    game.zone || breath > 1 ? 0 : 0.28 * Math.sin(breath * Math.PI)
   $('breath').style.transform =
     'translate(' +
     Math.sin(game.wind - w.yaw) * breath * 85 +
@@ -346,7 +360,7 @@ export function hud(game, world, touch, best) {
   const sorted = game.actors
     .filter((a) => !a.eaten)
     .sort((a, b) => range(a) - range(b))
-  const nearest = sorted.find((a) => !a.hunter)
+  const nearest = sorted.find((a) => !a.hunter && !a.playerFed)
   $('trail').hidden = !game.scent || !nearest
   if (game.scent && nearest)
     $('trail').style.transform =
@@ -355,7 +369,7 @@ export function hud(game, world, touch, best) {
     const d = Math.hypot(a.x - w.x, a.z - w.z)
     if (
       (a.hunter && a.dead && !(a.marked && game.scent)) ||
-      a.eaten ||
+      a.playerFed ||
       d > (a.hunter ? 38 : 32) ||
       (!a.angry && !game.scent && !(a.dead && d < 12) && a !== game.danger)
     )

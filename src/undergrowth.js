@@ -1,3 +1,4 @@
+import { regionAt, span } from './land.js'
 import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { seedRandom, height } from './sim.js'
@@ -46,14 +47,14 @@ function tussock(rand) {
     if (i % 5 === 0) {
       pts.push(
         x + dx - w * 2,
-        h,
+        h * 0.96,
         z + dz,
         x + dx + w * 2,
         h,
         z + dz,
-        x + dx * 1.15,
-        h + 0.14,
-        z + dz * 1.15,
+        x + dx * 1.1,
+        h + 0.06,
+        z + dz * 1.1,
       )
       for (let j = 0; j < 3; j++) rgb.push(...tip.toArray())
     }
@@ -88,7 +89,7 @@ function fir(rand) {
   }
   return mergeGeometries(layers)
 }
-export function undergrowth(scene, objects, chunks, maps, atlas) {
+export function undergrowth(scene, maps, atlas) {
   const rand = seedRandom(402)
   const seedling = winterLight(
     new T.MeshLambertMaterial({
@@ -119,86 +120,98 @@ export function undergrowth(scene, objects, chunks, maps, atlas) {
       46,
     ],
   ]
-  const batches = new Map(),
-    obj = new T.Object3D()
-  function add(type, x, z, w, h, d, sink, tint) {
-    const key = type + ':' + Math.floor(x / 24) + ':' + Math.floor(z / 24)
-    if (!batches.has(key)) batches.set(key, { type, items: [] })
-    obj.position.set(x, height(x, z) - sink, z)
-    obj.rotation.set(0, rand() * PI * 2, 0)
-    obj.scale.set(w, h, d)
-    obj.updateMatrix()
-    batches.get(key).items.push([obj.matrix.clone(), tint])
-  }
-  function clump(x, z, size) {
-    const wide = size * (0.82 + rand() * 0.36)
-    add(1, x, z, wide, size, wide, 0.08, 0.62 + rand() * 0.47)
-    add(3, x, z, wide * 0.68, size * 0.96, wide * 0.68, 0.08, 0.78)
-    add(2, x, z, size * 0.4, size * 0.1, size * 0.41, 0.035, 0.63)
-  }
-  function dry(x, z, w) {
-    add(0, x, z, w, w, w, 0.045, 0.7 + rand() * 0.54)
-  }
-  for (const o of objects) {
-    if (Math.hypot(o.x, o.z) > 145) continue
-    const { x, z, r } = o
-    if (!o.rock) {
-      add(
-        2,
-        x,
-        z,
-        r * 2.3,
-        0.17 + r * 0.5,
-        r * 2.52,
-        0.13,
-        0.72 + rand() * 0.17,
-      )
-      if (rand() < 0.37)
-        clump(x + 1.65 * cos(x), z + 1.65 * sin(x), 0.58 + rand() ** 2 * 2.14)
+  return (tile, chunks) => {
+    const rand = seedRandom(tile.id ^ 402),
+      objects = tile.objects
+    const batches = new Map(),
+      obj = new T.Object3D()
+    function add(type, x, z, w, h, d, sink, tint) {
+      const key = type
+      if (!batches.has(key)) batches.set(key, { type, items: [] })
+      const zone = regionAt(tile.seed, x, z)
+      if (zone && type === 2) return
+      if (zone >= 2 && type !== 0) return
+      if (zone === 1)
+        tint = new T.Color(type === 0 ? 0x77ca48 : 0x7db765).multiplyScalar(
+          tint * 1.5,
+        )
+      obj.position.set(x, height(x, z) - sink, z)
+      obj.rotation.set(0, rand() * PI * 2, 0)
+      obj.scale.set(w, h, d)
+      obj.updateMatrix()
+      batches.get(key).items.push([obj.matrix.clone(), tint])
     }
-    for (let i = 0; i < 6; i++) {
-      const dir = rand() * PI * 2,
-        offset = r + 0.36 + rand() * 2.4
-      const sx = x + offset * cos(dir),
-        sz = z + offset * sin(dir)
-      if (i < 3) dry(sx, sz, 0.13 + rand() ** 2 * 0.65)
-      if (i === 4) add(2, sx, sz, 0.36, 0.12, 0.26, 0.063, 0.92)
+    function clump(x, z, size) {
+      const wide = size * (0.82 + rand() * 0.36)
+      add(1, x, z, wide, size, wide, 0.08, 0.62 + rand() * 0.47)
+      add(3, x, z, wide * 0.68, size * 0.96, wide * 0.68, 0.08, 0.78)
+      add(2, x, z, size * 0.4, size * 0.1, size * 0.41, 0.035, 0.63)
     }
-  }
-  for (let i = 0; i < 1550; i++) {
-    const x = rand() * 270 - 135,
-      z = rand() * 270 - 135
-    if (Math.abs(x) < 2 && z < 5 && z > -16) continue
-    for (let j = 0; j < 3; j++)
-      dry(x + rand() - 0.5, z + rand() - 0.5, 0.2 + rand() * 0.55)
-  }
-  // Frame the first clearing, keeping an open line of sight to the stag.
-  for (const args of [
-    [5.8, -6.24, 2.48],
-    [4.4, -6.2, 1.3],
-    [6.4, -5.4, 1.68],
-    [-5.7, -8.3, 1.8],
-    [-3.81, -6, 0.92],
-    [-4.2, -6.4, 1.55],
-  ])
-    clump(...args)
-  for (const sign of [-1, 1])
-    for (let i = 0; i < 24; i++) {
-      const x = sign * (1.3 + rand() * 4.4)
-      dry(x, -Math.abs(x) * (0.8 + rand() * 1.48), 0.13 + rand() * 0.54)
+    function dry(x, z, w) {
+      add(0, x, z, w, w, w, 0.045, 0.7 + rand() * 0.54)
     }
-  for (const { type, items } of batches.values()) {
-    const [geo, mat, range] = types[type]
-    const mesh = new T.InstancedMesh(geo, mat, items.length)
-    items.forEach(([m, t], i) => {
-      mesh.setMatrixAt(i, m)
-      mesh.setColorAt(i, new T.Color(t, t, t))
-    })
-    mesh.receiveShadow = true
-    mesh.castShadow = type === 1
-    mesh.computeBoundingSphere()
-    mesh.userData.range = range + mesh.boundingSphere.radius
-    scene.add(mesh)
-    chunks.push(mesh)
+    for (const o of objects) {
+      const { x, z, r } = o
+      if (!o.rock) {
+        add(
+          2,
+          x,
+          z,
+          r * 2.3,
+          0.17 + r * 0.5,
+          r * 2.52,
+          0.13,
+          0.72 + rand() * 0.17,
+        )
+        if (rand() < 0.37)
+          clump(x + 1.65 * cos(x), z + 1.65 * sin(x), 0.58 + rand() ** 2 * 2.14)
+      }
+      for (let i = 0; i < 6; i++) {
+        const dir = rand() * PI * 2,
+          offset = r + 0.36 + rand() * 2.4
+        const sx = x + offset * cos(dir),
+          sz = z + offset * sin(dir)
+        if (i < 3) dry(sx, sz, 0.13 + rand() ** 2 * 0.65)
+        if (i === 4) add(2, sx, sz, 0.36, 0.12, 0.26, 0.063, 0.92)
+      }
+    }
+    for (let i = 0; i < 56; i++) {
+      const x = (tile.i + rand() - 0.5) * span,
+        z = (tile.j + rand() - 0.5) * span
+      if (Math.abs(x) < 2 && z < 5 && z > -16) continue
+      for (let j = 0; j < 3; j++)
+        dry(x + rand() - 0.5, z + rand() - 0.5, 0.2 + rand() * 0.55)
+    }
+    if (!tile.i && !tile.j) {
+      // Frame the first clearing, keeping an open line of sight to the stag.
+      for (const args of [
+        [5.8, -6.24, 2.48],
+        [4.4, -6.2, 1.3],
+        [6.4, -5.4, 1.68],
+        [-5.7, -8.3, 1.8],
+        [-3.81, -6, 0.92],
+        [-4.2, -6.4, 1.55],
+      ])
+        clump(...args)
+      for (const sign of [-1, 1])
+        for (let i = 0; i < 24; i++) {
+          const x = sign * (1.3 + rand() * 4.4)
+          dry(x, -Math.abs(x) * (0.8 + rand() * 1.48), 0.13 + rand() * 0.54)
+        }
+    }
+    for (const { type, items } of batches.values()) {
+      const [geo, mat, range] = types[type]
+      const mesh = new T.InstancedMesh(geo, mat, items.length)
+      items.forEach(([m, t], i) => {
+        mesh.setMatrixAt(i, m)
+        mesh.setColorAt(i, t.isColor ? t : new T.Color(t, t, t))
+      })
+      mesh.receiveShadow = true
+      mesh.castShadow = type === 1
+      mesh.computeBoundingSphere()
+      mesh.userData.range = range + mesh.boundingSphere.radius
+      scene.add(mesh)
+      chunks.push(mesh)
+    }
   }
 }

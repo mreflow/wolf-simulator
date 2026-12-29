@@ -2,15 +2,35 @@ export const shop = { x: 12, z: -13 }
 export const items = [
   {
     id: 'beanie',
+    perk: '35% less cold buildup',
+    cold: 0.65,
     slot: 'hat',
     name: 'Ember beanie',
     cost: 1,
     color: '#e85935',
   },
-  { id: 'ranger', slot: 'hat', name: 'Ranger hat', cost: 3, color: '#bb8e59' },
-  { id: 'crown', slot: 'hat', name: 'Summit crown', cost: 6, color: '#ffcd54' },
+  {
+    id: 'ranger',
+    perk: '25% shorter hunter sight range',
+    detection: 0.75,
+    slot: 'hat',
+    name: 'Ranger hat',
+    cost: 3,
+    color: '#bb8e59',
+  },
+  {
+    id: 'crown',
+    perk: '35% faster stamina recovery',
+    recovery: 1.35,
+    slot: 'hat',
+    name: 'Summit crown',
+    cost: 6,
+    color: '#ffcd54',
+  },
   {
     id: 'plaid',
+    perk: '55% less cold buildup',
+    cold: 0.45,
     slot: 'coat',
     name: 'Lumberjack plaid',
     cost: 2,
@@ -18,6 +38,8 @@ export const items = [
   },
   {
     id: 'rescue',
+    perk: '30% less bullet damage',
+    bullet: 0.7,
     slot: 'coat',
     name: 'Rescue vest',
     cost: 4,
@@ -25,12 +47,21 @@ export const items = [
   },
   {
     id: 'night',
+    perk: '25% less hunger and cold buildup',
+    cold: 0.75,
+    hunger: 0.75,
     slot: 'coat',
     name: 'Midnight mantle',
     cost: 5,
     color: '#8363c8',
   },
 ]
+const catalog = Object.fromEntries(items.map((i) => [i.id, i]))
+export function gearFactor(g, stat) {
+  if (g.human) return 1
+  const { hat, coat } = g.account
+  return (catalog[hat]?.[stat] ?? 1) * (catalog[coat]?.[stat] ?? 1)
+}
 export const walletKey = 'frostpine.wardrobe'
 export function wallet(data = {}) {
   const owned = items

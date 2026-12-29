@@ -10,6 +10,7 @@ export function openStore(account, save, close) {
   const price = (n) => n + (n === 1 ? ' bone' : ' bones')
   function choose(item) {
     selected = item
+    el('perk').textContent = item.perk
     const owned = account.owned.includes(item.id),
       worn = account[slot] === item.id
     display.gear = { ...account, [slot]: item.id }
@@ -26,7 +27,7 @@ export function openStore(account, save, close) {
           : 'Buy & equip  ·  ' + price(item.cost)
   }
   function fill(tab, keep) {
-    slot = tab
+    display.slot = slot = tab
     list.replaceChildren()
     for (const button of tabs.children)
       button.setAttribute('aria-pressed', button.dataset.slot === slot)

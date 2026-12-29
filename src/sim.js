@@ -1,4 +1,6 @@
-import { wallet, tradeTick, shop } from './trade.js'
+import { servePlayer } from './feeding.js'
+import { stream, migrate } from './land.js'
+import { gearFactor, wallet, tradeTick, shop } from './trade.js'
 import {
   initPack,
   packTick,
@@ -23,7 +25,6 @@ export const height = (x, z) =>
 const dist = (a, b) => hypot(a.x - b.x, a.z - b.z)
 export const direction = (a, b) => atan2(b.x - a.x, a.z - b.z)
 export const angle = (a) => atan2(sin(a), cos(a))
-export const radius = 133
 export function terrain() {
   const random = seedRandom(310),
     objects = []
@@ -45,7 +46,7 @@ export function terrain() {
   return objects.filter((o) => hypot(o.x - shop.x, o.z - shop.z) > 4.1 + o.r)
 }
 export class Hunt {
-  constructor(objects, random = Math.random, account = wallet()) {
+  constructor(objects = null, random = Math.random, account = wallet()) {
     this.account = account
     this.shopping = false
     this.objects = objects
@@ -54,6 +55,10 @@ export class Hunt {
     this.speed = this.vx = this.vz = 0
     this.wolf = { x: 0, z: 0, yaw: 0, pitch: 0, hp: 100, energy: 100, food: 76 }
     this.actors = []
+    if (!objects) {
+      this.seed = Math.floor(random() * 4294967296)
+      stream(this)
+    }
     this.time =
       this.count =
       this.cooldown =
@@ -81,7 +86,12 @@ export class Hunt {
     this.wolfTracks = []
     initWilds(this)
     initPack(this)
-    this.spawn('Stag', 1, -13, -1.22)
+    this.spawn(
+      'Stag',
+      objects ? 1 : (random() - 0.5) * 3,
+      objects ? -13 : -9 - random() * 2,
+      -1.22,
+    )
     this.spawn('Hare', -22, 19, 1)
     this.spawn('Doe', -29, -38, 0.7)
     // The nearest patrol can hear the first meal and close in, but
@@ -90,7 +100,7 @@ export class Hunt {
     this.spawn('Hunter', -44, 9, 1.5)
     for (let i = 0; i < 29; i++) {
       const a = random() * 6.28,
-        d = 52 + random() * 73
+        d = !objects && i < 4 ? 73 + random() * 52 : 52 + random() * 73
       this.spawn(
         i < 4 ? 'Hunter' : ['Hare', 'Doe', 'Stag'][i % 3],
         sin(a) * d,
@@ -102,7 +112,7 @@ export class Hunt {
     this.spawn('Bear', 57, 39, 2.1)
     this.spawn('Bear', -18, 73, 0.3)
   }
-  spawn(kind, x, z, yaw) {
+  spawn(kind, x, z, yaw, slot) {
     const hunter = kind === 'Hunter',
       hare = kind === 'Hare'
     // One carrier per group of four, including backup patrols. A new group
@@ -136,16 +146,18 @@ export class Hunt {
     this.move(a, 0, 0)
     // Keep the population bounded on long runs. Leave recent kills available
     // to mark, even when another patrol arrives immediately.
-    const reuse = hunter
-      ? this.actors.findIndex(
-          (old) =>
-            old.hunter &&
-            (old.eaten ||
-              (old.dead &&
-                this.time - old.downAt > 80 &&
-                dist(old, this.wolf) > 25)),
-        )
-      : -1
+    const reuse =
+      slot ??
+      (hunter
+        ? this.actors.findIndex(
+            (old) =>
+              old.hunter &&
+              (old.eaten ||
+                (old.dead &&
+                  this.time - old.downAt > 80 &&
+                  dist(old, this.wolf) > 25)),
+          )
+        : -1)
     if (reuse < 0) this.actors.push(a)
     else this.actors[reuse] = a
     return a
@@ -170,23 +182,18 @@ export class Hunt {
             z <= Math.floor((o.z + 5) / 8);
             z++
           ) {
-            const key = x + z * 100
+            const key = x + ':' + z
             if (!this.grid.has(key)) this.grid.set(key, [])
             this.grid.get(key).push(o)
           }
         }
       }
     }
-    return this.grid.get(Math.floor(a.x / 8) + 100 * Math.floor(a.z / 8)) || []
+    return this.grid.get(Math.floor(a.x / 8) + ':' + Math.floor(a.z / 8)) || []
   }
   move(a, x, z) {
     a.x += x
     a.z += z
-    const d = hypot(a.x, a.z)
-    if (d > radius) {
-      a.x *= radius / d
-      a.z *= radius / d
-    }
     for (const o of this.nearby(a)) {
       if (abs(a.x - o.x) > 3 || abs(a.z - o.z) > 3) continue
       const d = dist(a, o),
@@ -276,7 +283,11 @@ export class Hunt {
     let best,
       score = Infinity
     for (const a of this.actors) {
-      if (a.eaten || a.lift > 1 || (a.dead && (!includeFood || a.hunter)))
+      if (
+        a.eaten ||
+        a.lift > 1 ||
+        (a.dead && (!includeFood || a.hunter || a.playerFed))
+      )
         continue
       const d = dist(a, p)
       if (d > (a.dead ? 3 : 2.75)) continue
@@ -436,7 +447,14 @@ export class Hunt {
   }
   feedOn(a, dt) {
     const p = this.wolf
-    if (!a?.dead || a.hunter || this.speed > 0.1 || this.hurt) {
+    if (
+      !a?.dead ||
+      a.eaten ||
+      a.playerFed ||
+      a.hunter ||
+      this.speed > 0.1 ||
+      this.hurt
+    ) {
       this.feed = 0
       return
     }
@@ -446,8 +464,7 @@ export class Hunt {
     if (this.feed >= 3) {
       this.feed = 0
       this.count++
-      a.eaten = true
-      p.food = min(100, p.food + 40)
+      p.food = min(100, p.food + servePlayer(this, a))
       p.hp = min(100, p.hp + 24)
       this.say('Fed on ' + a.kind + '  ·  Health restored')
       this.limp = this.bleed = 0
@@ -461,6 +478,7 @@ export class Hunt {
   }
   gunshot(damage) {
     if (this.human || this.hidden || this.end || this.fury) return
+    damage *= gearFactor(this, 'bullet')
     this.hurt = 0.65
     this.feed = 0
     this.wolf.hp = max(0, this.wolf.hp - damage)
@@ -473,8 +491,10 @@ export class Hunt {
     if (humanInLine(this, a, target)) return
     const companion = target !== p
     a.firedAt = this.time
-    a.reload = 4.5
-    a.alert = 0
+    const burst = this.stars >= 3
+    a.rounds = burst ? (a.rounds || 3) - 1 : 0
+    a.reload = a.rounds ? 0.135 : burst ? 3.25 : 4.5
+    a.alert = a.rounds ? 1 : 0
     const chance = clamp(
       1.19 -
         d * 0.018 -
@@ -483,7 +503,7 @@ export class Hunt {
       0.16,
       0.97,
     )
-    const hit = this.random() < chance
+    const hit = this.random() < chance * (burst ? 0.84 : 1)
     this.shots.push({
       x: a.x,
       z: a.z,
@@ -496,7 +516,7 @@ export class Hunt {
     if (hit && companion) {
       target.wound = 5
       target.bite = 0
-    } else if (hit) this.gunshot(34)
+    } else if (hit) this.gunshot(burst ? 17 : 34)
     this.say(
       companion
         ? hit
@@ -508,7 +528,7 @@ export class Hunt {
             : 'Hit  ·  Find cover'
           : 'Shot missed',
     )
-    this.events.push({ type: 'shot', pan: sin(direction(p, a) - p.yaw) })
+    this.events.push({ type: 'shot', burst, pan: sin(direction(p, a) - p.yaw) })
     for (const other of this.actors) {
       if (other.dead || other.eaten) continue
       if (!other.hunter && dist(a, other) < 46) {
@@ -521,10 +541,6 @@ export class Hunt {
   }
   steer(a, heading, speed) {
     if (!speed) return heading
-    const outside = atan2(a.x, -a.z)
-    if (hypot(a.x, a.z) > radius - 6 && cos(heading - outside) > -0.25) {
-      heading = outside + (sin(heading - outside) > 0 ? 1 : -1) * 2.03
-    }
     // Skirt the first trunk or boulder in the animal's path.
     const x = sin(heading),
       z = -cos(heading)
@@ -555,6 +571,13 @@ export class Hunt {
     this.vision = !!input.vision
     if (this.vision) dt *= 0.35
     this.time += dt
+    if (this.tiles) {
+      stream(this)
+      if (this.time >= (this.migrateAt || 0)) {
+        migrate(this)
+        this.migrateAt = this.time + 2
+      }
+    }
     tickWilds(this, dt, input)
     if (this.end) return
     if (this.hidden) input = { x: 0, z: 0, scent: input.scent }
@@ -576,7 +599,7 @@ export class Hunt {
     sharksTick(this, dt)
     if (this.end) return
     if (this.time >= this.nextPrey) {
-      this.nextPrey = this.time + 25
+      this.nextPrey = this.time + max(4, 25 / (1 + this.packCount * 0.3))
       for (const a of this.actors) {
         if (
           a.hunter ||
@@ -586,7 +609,12 @@ export class Hunt {
           continue
         const yaw = this.random() * PI * 2
         const r = this.random() * 70 + 44
-        const b = this.spawn(a.kind, r * sin(yaw), r * cos(yaw), yaw)
+        const b = this.spawn(
+          a.kind,
+          p.x + r * sin(yaw),
+          p.z + r * cos(yaw),
+          yaw,
+        )
         this.actors.pop()
         if (dist(p, b) > 35) {
           this.actors[this.actors.indexOf(a)] = b
@@ -646,7 +674,12 @@ export class Hunt {
     this.speed = (speed * hypot(x, z)) / n
     p.energy = clamp(
       p.energy +
-        dt * (this.sprint ? (this.boost ? -6 : -14) : this.inside ? 15 : 10),
+        dt *
+          (this.sprint
+            ? this.boost
+              ? -6
+              : -14
+            : (this.inside ? 15 : 10) * gearFactor(this, 'recovery')),
       0,
       100,
     )
@@ -655,6 +688,7 @@ export class Hunt {
       0,
       p.food -
         dt *
+          gearFactor(this, 'hunger') *
           (this.hidden ? 0.08 : this.sprint ? 0.96 : this.inside ? 0.27 : 0.42),
     )
     if (!p.food && !this.fury) p.hp = max(0, p.hp - 4 * dt)
@@ -717,6 +751,10 @@ export class Hunt {
       }
       if (!this.hidden) this.separate(a)
       if (a.stun > 0) {
+        if (a.rounds) {
+          a.rounds = a.alert = 0
+          a.reload = 2.7
+        }
         a.stun = max(0, a.stun - dt)
         a.speed = 0
         continue
@@ -735,10 +773,12 @@ export class Hunt {
       if (a.bear) {
         ;[heading, speed] = predator(this, a, d, to, dt)
       } else if (a.hunter) {
+        a.automatic = this.stars >= 3
         a.reload = max(0, a.reload - dt)
         const range =
           (this.stalk ? 11 : this.sprint ? 32 : 24) *
-          (1 - this.storm * 0.4 - this.night * 0.12)
+          (1 - this.storm * 0.4 - this.night * 0.12) *
+          gearFactor(this, 'detection')
         const seesPlayer =
           !this.human &&
           !this.hidden &&
@@ -746,13 +786,17 @@ export class Hunt {
           (facing || d < 7 || (a.alert > 0 && a.aimAt === p)) &&
           this.clear(p, a)
         const target = hunterTarget(this, a, seesPlayer, d, range)
+        if (a.rounds && (!a.automatic || !target || a.aimAt !== target)) {
+          a.rounds = a.alert = 0
+          a.reload = 2.7
+        }
         if (target) {
           if (a.aimAt && a.aimAt !== target) a.alert = 0
           a.aimAt = target
           const rangeToTarget = dist(a, target)
           heading = direction(a, target)
           speed = rangeToTarget > 17 ? 1.65 : 0
-          a.alert = a.reload ? 0 : min(1, a.alert + dt * 0.45)
+          a.alert = a.rounds ? 1 : a.reload ? 0 : min(1, a.alert + dt * 0.45)
           a.last = { x: target.x, z: target.z }
           a.search = 8
           if (!a.reload && a.alert >= 1) this.fire(a, rangeToTarget, target)
@@ -786,7 +830,10 @@ export class Hunt {
             if (!a.patrol || dist(a, a.patrol) < 3) {
               const bearing = this.random() * PI * 2,
                 range = this.random() * 106
-              a.patrol = { x: sin(bearing) * range, z: cos(bearing) * range }
+              a.patrol = {
+                x: a.x + sin(bearing) * range,
+                z: a.z + cos(bearing) * range,
+              }
             }
             heading = direction(a, a.patrol)
             speed = 1.24
@@ -882,13 +929,7 @@ export class Hunt {
       !this.feedback
     )
       return (touch ? 'Tap Mate' : 'G') + '  ·  Mate with ' + this.mate.name
-    if (
-      this.atCamp &&
-      !this.pickup &&
-      !this.markProgress &&
-      !this.feed &&
-      !this.target()
-    )
+    if (this.atCamp && !this.markProgress && !this.feed && !this.target())
       return this.campWait
         ? 'Grill ready in ' + Math.ceil(this.campWait) + 's'
         : touch
@@ -928,11 +969,14 @@ export class Hunt {
         ? 'Hold bite to finish'
         : 'Bite  ·  ' + a.kind
     if (this.feedback) return this.note
-    if (hypot(this.wolf.x, this.wolf.z) > radius - 2)
-      return 'Ridge boundary  ·  Turn back'
     if (this.exhausted) return 'Rest to regain stamina'
     if (this.stalk) return 'Stalking'
-    if (this.scent) return 'Scent vision'
+    if (this.scent)
+      return this.extent
+        ? 'Scent vision  ·  ' +
+            Math.round(hypot(this.wolf.x, this.wolf.z)) +
+            ' m from glade'
+        : 'Scent vision'
     return ''
   }
 }

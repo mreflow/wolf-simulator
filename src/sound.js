@@ -1,5 +1,5 @@
 import { strideAt } from './wildlife/wolf-gait.js'
-import { snowStep, pawRate } from './paws.js'
+import { pawStep, pawRate } from './paws.js'
 import { cueStart, renderRomance } from './romance.js'
 let ac, master, buffer
 function noise(hz, duration, volume, delay = 0, pan = 0) {
@@ -8,19 +8,24 @@ function noise(hz, duration, volume, delay = 0, pan = 0) {
     filter = ac.createBiquadFilter(),
     gain = ac.createGain()
   src.buffer = buffer
-  src.loop = true
-  filter.frequency.value = hz
+  // Independent, non-looping takes. Vary both colour and timing.
+  const vary = () => 0.86 + Math.random() * 0.28
+  duration *= vary()
+  volume *= vary()
+  delay *= 0.95 + Math.random() * 0.1
+  filter.frequency.value = hz * vary()
   const t = ac.currentTime + delay
   gain.gain.setValueAtTime(0.001, t)
-  gain.gain.linearRampToValueAtTime(volume, t + 0.015)
-  if (duration) {
-    gain.gain.exponentialRampToValueAtTime(0.001, t + duration)
-  }
+  gain.gain.linearRampToValueAtTime(
+    volume,
+    t + Math.min(duration * 0.34, duration > 2 ? 0.78 : 0.015),
+  )
+  gain.gain.exponentialRampToValueAtTime(0.001, t + duration)
   const stereo = ac.createStereoPanner()
   stereo.pan.value = pan
   src.connect(filter).connect(gain).connect(stereo).connect(master)
-  src.start(t, Math.random() * 2)
-  if (duration) src.stop(t + duration)
+  src.start(t, Math.random() * (buffer.duration - duration))
+  src.stop(t + duration)
   return filter
 }
 export function volume(level) {
@@ -28,21 +33,14 @@ export function volume(level) {
     ac = new AudioContext()
     master = ac.createGain()
     master.connect(ac.destination)
-    buffer = ac.createBuffer(1, ac.sampleRate * 4, ac.sampleRate)
+    buffer = ac.createBuffer(1, ac.sampleRate * 8, ac.sampleRate)
     const samples = buffer.getChannelData(0)
     for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
-    const wind = noise(360, 0, 0.22),
-      osc = ac.createOscillator(),
-      strength = ac.createGain()
-    osc.frequency.value = 0.095
-    strength.gain.value = 155
-    osc.connect(strength).connect(wind.frequency)
-    osc.start()
   }
   ac.resume()
   master.gain.setTargetAtTime(level, ac.currentTime, 0.035)
 }
-const steps = []
+const surfaces = []
 let lastStep = -1
 // Pace the contacts from actual ground covered. Running against a tree
 // should not keep producing a full-speed gallop.
@@ -72,9 +70,11 @@ export function footfall(game) {
   const previous = Math.floor(contactPhase)
   contactPhase += (2 * distance) / stride
   if (previous === Math.floor(contactPhase)) return
+  const zone = game.zone || 0,
+    steps = (surfaces[zone] ??= [])
   if (!steps.length)
     for (let i = 0; i < 8; i++) {
-      const samples = snowStep()
+      const samples = pawStep(zone)
       const take = ac.createBuffer(1, samples.length, pawRate)
       take.copyToChannel(samples, 0)
       steps.push(take)
@@ -89,7 +89,8 @@ export function footfall(game) {
       pan = ac.createStereoPanner()
     src.buffer = steps[lastStep]
     src.playbackRate.value =
-      (game.human ? 0.82 : 1) * (0.88 + Math.random() * 0.22)
+      (game.human ? 0.82 : [1, 0.94, 1.04, 1.09][zone]) *
+      (0.88 + Math.random() * 0.22)
     level.gain.value =
       weight *
       (game.stalk ? 0.16 : game.sprint ? 0.55 : 0.37) *
@@ -131,6 +132,12 @@ export function sound(event) {
     for (let i = 0; i < 7; i++)
       noise(230 + 50 * Math.sin(i * 0.8), 0.19, 0.8, i * 0.072)
   }
+  if (event.type === 'shot' && event.burst) {
+    noise(3400, 0.14, 1.06, 0, event.pan)
+    noise(410, 0.36, 1.25, 0.008, event.pan)
+    noise(1400, 0.11, 0.24, 0.064, event.pan)
+    return
+  }
   if (event.type === 'shot') {
     noise(4900, 0.39, 1.9, 0, event.pan)
     noise(370, 1.5, 2.1, 0, event.pan)
@@ -140,7 +147,12 @@ export function sound(event) {
     noise(1800, 0.31, 0.17, 0, event.pan)
     noise(2100, 0.22, 0.12, 0.17, event.pan)
   }
-  if (event === 'bite' || event === 'feed') {
+  if (event === 'feed') {
+    noise(420, 0.33, 0.87)
+    noise(1440, 0.18, 0.27, 0.12)
+    noise(330, 0.47, 0.68, 0.26)
+  }
+  if (event === 'bite') {
     noise(540, 0.35, 0.95)
     noise(2100, 0.14, 0.4, 0.1)
   }
@@ -148,11 +160,11 @@ export function sound(event) {
     noise(190, 0.27, 1.7)
     noise(850, 0.13, 0.48, 0.05)
   }
-  if (event === 'step') {
-    noise(340, 0.2, 0.49)
-    noise(3600, 0.18, 0.088, 0.024)
+  if (event === 'bone') {
+    noise(680, 0.21, 0.48)
+    noise(2550, 0.12, 0.22, 0.07)
   }
-  if (event === 'scent' || event === 'bone') {
+  if (event === 'scent') {
     noise(1400, 0.36, 0.21)
     noise(1950, 0.26, 0.18, 0.23)
   }
@@ -185,67 +197,82 @@ export function quiet() {
   stopCue()
   if (ac) master.gain.setTargetAtTime(0, ac.currentTime, 0.045)
 }
+let environment
 export function pulse(game, dt) {
   score(game.courtship)
   if (game.courtship) return
-  const crossing = (hz) =>
-    Math.floor(game.time * hz) !== Math.floor((game.time - dt) * hz)
-  if (game.dig && crossing(5)) noise(1600, 0.26, 0.31)
-  if (game.heli && crossing(9)) noise(149, 0.11, game.hidden ? 0.14 : 0.66)
-  if (game.ufo && crossing(3)) {
-    const hum = noise(
-      510 + 80 * Math.sin(game.time * 5),
-      0.52,
-      game.hidden ? 0.03 : 0.12,
-    )
-    if (hum) hum.Q.value = 11
+  if (!ac) return
+  const now = ac.currentTime
+  if (environment?.game !== game)
+    environment = { game, wind: now + 2 + Math.random() * 5 }
+  function due(id, min, spread) {
+    if (environment[id] > now) return false
+    environment[id] = now + min + Math.random() * spread
+    return true
   }
-  if (game.storm && crossing(2)) {
+  const pan = () => Math.random() * 1.5 - 0.75
+  if (!game.hidden && !game.storm && due('wind', 6, 14)) {
+    const gust = noise(
+      game.zone ? 610 : 365,
+      3 + Math.random() * 2,
+      0.09,
+      0,
+      pan(),
+    )
+    gust.frequency.linearRampToValueAtTime(170 + Math.random() * 250, now + 2.7)
+  }
+  if (game.dig && due('dig', 0.14, 0.13)) noise(1600, 0.26, 0.31)
+  if (game.heli && due('rotor', 0.09, 0.033))
+    noise(149, 0.16, game.hidden ? 0.09 : 0.46)
+  if (game.ufo && due('ship', 0.29, 0.16))
+    noise(510 + 80 * Math.sin(game.time * 5), 0.52, game.hidden ? 0.03 : 0.12)
+  if (game.storm && due('storm', 0.72, 0.61)) {
     const wet = game.weather === 'Rain'
     noise(
-      wet ? 5200 : 520,
-      0.92,
-      game.storm * (game.hidden ? 0.028 : wet ? 0.117 : 0.54) + 0.002,
+      wet ? 4900 : 510,
+      2.6,
+      game.storm * (game.hidden ? 0.028 : wet ? 0.084 : 0.38) + 0.002,
+      0,
+      pan(),
     )
   }
-  if (game.atCamp && crossing(11))
-    noise(1500 + Math.random() * 2300, 0.08, 0.07 * Math.random() + 0.01)
-  // Short, irregular splashes stop as soon as marking is interrupted.
+  if (game.atCamp && due('fire', 0.08, 0.41))
+    noise(
+      1500 + Math.random() * 2300,
+      0.08,
+      0.05 * Math.random() + 0.01,
+      0,
+      pan(),
+    )
   if (
     game.markProgress > 0.22 &&
     game.markProgress < 0.96 &&
-    Math.floor(game.time * 19) !== Math.floor((game.time - dt) * 19)
-  ) {
+    due('splash', 0.035, 0.057)
+  )
     noise(1200 + Math.random() * 1900, 0.18, 0.085 + Math.random() * 0.08)
+  if (game.wolf.hp < 40 && due('heart', 1.35, 1.17)) {
+    noise(95, 0.26, 0.98)
+    noise(110, 0.2, 0.64, 0.16)
   }
-  const beat = game.wolf.hp < 40 ? 0.72 : 1.2
-  if (
-    game.wolf.hp < 40 &&
-    Math.floor(game.time / beat) !== Math.floor((game.time - dt) / beat)
-  ) {
-    noise(95, 0.26, 1.45)
-    noise(110, 0.2, 1, 0.15)
-  }
-  if (
-    game.wolf.energy < 34 &&
-    Math.floor(game.time / 0.68) !== Math.floor((game.time - dt) / 0.68)
-  ) {
-    noise(1100, 0.47, 0.15)
-    noise(570, 0.42, 0.31, 0.04)
+  if (game.wolf.energy < 34 && due('pant', 0.87, 0.81)) {
+    noise(1100, 0.47, 0.14)
+    noise(570, 0.42, 0.26, 0.04)
   }
 }
 
 // A breathy vocal fold sweep with a quiet, delayed reflection off the ridge.
 function howl() {
   if (!ac) return
+  const pitch = 0.93 + Math.random() * 0.12
   const shape = Float32Array.from({ length: 180 }, (_, i) => {
     const t = i / 179
     return (
-      276 +
-      182 * (1 - Math.exp(-17 * t)) -
-      91 * t ** 2 +
-      4 * Math.sin(34 * t) +
-      1.6 * Math.sin(82 * t)
+      pitch *
+      (276 +
+        182 * (1 - Math.exp(-17 * t)) -
+        91 * t ** 2 +
+        4 * Math.sin(34 * t) +
+        1.6 * Math.sin(82 * t))
     )
   })
   for (const echo of [false, true]) {

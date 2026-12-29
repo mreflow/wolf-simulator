@@ -1,3 +1,4 @@
+import { gearFactor } from './trade.js'
 import { sightingTick } from './sighting.js'
 import { whiskeyTick } from './deep.js'
 import { angle, clamp, direction, height } from './sim.js'
@@ -37,7 +38,7 @@ export function initWilds(g) {
     lift: 0,
     vision: false,
     claims: [{ x: 0, z: 0, r: 32, home: true }],
-    territory: 6,
+    territory: 0.32,
     inside: true,
     groundMark: null,
     markLatch: false,
@@ -47,7 +48,6 @@ export function initWilds(g) {
     bait: null,
     bleed: 0,
     bottles: [],
-    pickup: null,
     fury: 0,
     goggles: 0,
     lastDrink: -Infinity,
@@ -71,20 +71,19 @@ function territory(g, dt) {
   for (const c of g.claims) c.r -= dt * 0.18
   g.claims = g.claims.filter((c) => c.r > 0)
   g.inside = g.claims.some((c) => distance(c, g.wolf) < c.r)
-  // Union of scent circles, clipped to the playable ridge. Overlap counts once.
   g.territoryCheck -= dt
   if (g.territoryCheck > 0) return
   g.territoryCheck = 0.75
-  let owned = 0,
-    total = 0
-  for (let x = -132; x <= 132; x += 4)
-    for (let z = -132; z <= 132; z += 4) {
-      if (x * x + z * z > 133 * 133) continue
-      total++
-      if (g.claims.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r))
-        owned++
+  // Union in two-metre cells, independent of distance from spawn.
+  const cells = new Set()
+  for (const c of g.claims) {
+    for (let x = Math.ceil((c.x - c.r) / 2); x <= (c.x + c.r) / 2; x++) {
+      const reach = Math.sqrt(Math.max(0, c.r * c.r - (2 * x - c.x) ** 2))
+      for (let z = Math.ceil((c.z - reach) / 2); z <= (c.z + reach) / 2; z++)
+        cells.add(x + ':' + z)
     }
-  g.territory = (100 * owned) / total
+  }
+  g.territory = (cells.size * 4) / 10000
 }
 function climate(g, dt) {
   const t = (g.cycle = g.time % dayLength)
@@ -114,7 +113,7 @@ function climate(g, dt) {
   g.storm = max(rain, snow, late)
   g.weather = !g.storm
     ? 'Clear'
-    : rain || (late && g.day % 2 === 0)
+    : g.zone || rain || (late && g.day % 2 === 0)
       ? 'Rain'
       : 'Blizzard'
   const protectedArea = g.hidden || g.atCamp
@@ -125,7 +124,7 @@ function climate(g, dt) {
         (protectedArea
           ? -15
           : exposure
-            ? exposure * g.storm * (g.cover ? 0.3 : 1)
+            ? exposure * g.storm * (g.cover ? 0.3 : 1) * gearFactor(g, 'cold')
             : -5),
     0,
     100,
@@ -185,8 +184,6 @@ function patrol(g, dt) {
     for (let j = 0; j < n; j++) {
       let yaw = w.yaw + PI + 0.68 * j + g.random() * 1.2 - 0.6
       const range = g.stars === 5 ? 30 : 44
-      if (hypot(w.x, w.z) > 99)
-        yaw = direction(w, { x: 0, z: 0 }) + j * 0.64 - 0.5
       const a = g.spawn(
         'Hunter',
         w.x + sin(yaw) * range,
@@ -321,8 +318,8 @@ export function tickWilds(g, dt, input) {
     g.events.push('howl')
     g.say('Howl  ·  Fleet footed')
   }
-  const drank = whiskeyTick(g, dt, pressed('use'))
-  if (!drank && g.atCamp && pressed('use') && !g.campWait && !g.hidden) {
+  whiskeyTick(g, dt)
+  if (g.atCamp && pressed('use') && !g.campWait && !g.hidden) {
     w.hp = min(100, w.hp + 35)
     w.food = 100
     g.cold = 0

@@ -1,4 +1,4 @@
-import { angle, direction, radius } from './sim.js'
+import { angle, direction } from './sim.js'
 
 const { hypot, abs } = Math
 const gap = (a, b) => hypot(a.x - b.x, a.z - b.z)
@@ -16,8 +16,7 @@ function crossing(g) {
     if (o.rock || o.r < 0.23) continue
     const d = gap(w, o)
     const bearing = angle(direction(w, o) - w.yaw)
-    if (d < 23 || d > 37 || abs(bearing) > 0.63 || hypot(o.x, o.z) > radius - 2)
-      continue
+    if (d < 23 || d > 37 || abs(bearing) > 0.63) continue
     const scale = 1 + (o.r + 0.7) / d
     trees.push({ ...point(w, o, scale), bearing })
   }

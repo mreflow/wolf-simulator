@@ -170,6 +170,7 @@ export function companions(scene, light) {
           limp: a.wound ? 0.7 + 0.3 * Math.sin(a.steps * 2) : 0,
           steps: a.steps / size,
           speed: a.speed / size,
+          feed: !!a.feeding,
           mark: a.mark || 0,
           turn: a.turn,
           bite: a.bite ? 1 - a.bite / 0.35 : 0,

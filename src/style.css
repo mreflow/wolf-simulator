@@ -1274,3 +1274,60 @@ button {
     font-size: 12px;
   }
 }
+#region {
+  font: 600 14px var(--display);
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: #ffe0a3;
+}
+#pack.hungry {
+  color: #ff9277;
+}
+#wind {
+  top: calc(var(--pad) + 121px);
+}
+#roster {
+  max-height: 22vh;
+  overflow: auto;
+  touch-action: pan-y;
+  margin: 0 auto 18px;
+}
+#roster div {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.65fr;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  font: 600 16px var(--display);
+  padding: 4px 0;
+}
+#roster meter {
+  width: 100%;
+}
+#roster div span:last-child {
+  text-align: right;
+}
+#perk {
+  color: #a6eaca;
+  font: 600 clamp(15px, 1.6vw, 18px) var(--display);
+  letter-spacing: 0.04em;
+  margin-bottom: 16px;
+  text-align: center;
+}
+#goods {
+  margin-bottom: 14px;
+}
+@media (pointer: coarse), (max-width: 760px) {
+  #region {
+    font-size: 12px;
+  }
+  #wind {
+    top: calc(var(--pad) + 110px);
+  }
+}
+
+@media (min-height: 560px) and (pointer: fine) {
+  #hud.dining #message {
+    bottom: 14%;
+  }
+}

@@ -165,10 +165,13 @@ try {
     await p.locator('#panel').textContent(),
     /Hunters down 1 · Marked 1/,
   )
+  const firstSeed = await p.evaluate(() => sim.seed)
   await p.getByText('Main menu').click()
   await p.click('#start')
   await p.waitForFunction(() => sim.count === 0)
   assert.equal(await p.evaluate(() => sim.marks), 0)
+  assert.equal(await p.evaluate(() => sim.account.bones), 0)
+  assert.notEqual(await p.evaluate(() => sim.seed), firstSeed)
   console.log('restart verified')
   await p.keyboard.down('Shift')
   await p.keyboard.down('w')

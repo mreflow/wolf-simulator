@@ -377,15 +377,15 @@ function biped(a, m, bones, seed) {
   let phase = seed,
     aim = 0,
     kick = 0,
-    last = a.reload,
+    last = a.firedAt,
     started = false
   return ({ v, t, dt, moved }) => {
     const ease = (r) => 1 - exp(-dt * r)
     const want = !a.stun && a.alert > 0.02 && !(a.scared > 0) ? 1 : 0
     aim = started ? aim + (want - aim) * ease(5) : want
     started = true
-    if (a.reload > last + 1) kick = 1
-    last = a.reload
+    if (a.firedAt !== last) kick = 1
+    last = a.firedAt
     kick *= exp(-dt * 7)
     const g = ramp(2.2, 4.2, v),
       go = ramp(0.05, 0.5, v),
@@ -544,6 +544,44 @@ function biped(a, m, bones, seed) {
 }
 
 const eyeAt = new T.Vector3()
+// The automatic rifle has a dark receiver, curved magazine and gas tube.
+// Mount them on the existing rifle joint so aim, recoil and falls still agree.
+let rifleKit
+function automaticKit() {
+  if (!rifleKit) {
+    const steel = new T.MeshStandardMaterial({
+      color: 0x343638,
+      roughness: 0.41,
+      metalness: 0.42,
+    })
+    rifleKit = new T.Group()
+    const add = (geometry, y, z, tilt = 0) => {
+      const mesh = new T.Mesh(geometry, steel)
+      mesh.position.set(0, y, z)
+      mesh.rotation.x = tilt
+      rifleKit.add(mesh)
+    }
+    add(new T.BoxGeometry(0.061, 0.084, 0.26), 0.01, -0.11)
+    add(new T.BoxGeometry(0.043, 0.035, 0.26), 0.056, -0.31)
+    add(new T.BoxGeometry(0.023, 0.075, 0.028), 0.068, -0.48)
+    add(new T.BoxGeometry(0.043, 0.119, 0.059), -0.069, 0.027, -0.32)
+    const profile = new T.Shape()
+    profile.moveTo(-0.043, 0)
+    profile.quadraticCurveTo(-0.039, -0.104, 0.046, -0.22)
+    profile.lineTo(0.12, -0.18)
+    profile.quadraticCurveTo(0.05, -0.096, 0.048, 0)
+    const mag = new T.ExtrudeGeometry(profile, {
+      depth: 0.04,
+      bevelSize: 0.003,
+      bevelThickness: 0.003,
+      bevelSegments: 2,
+    })
+    mag.translate(0, 0, -0.02).rotateY(Math.PI / 2)
+    add(mag, -0.019, -0.131)
+  }
+  return rifleKit.clone()
+}
+
 export function animal(a) {
   const m = model(a.kind)
   const root = new T.Group(),
@@ -597,6 +635,9 @@ export function animal(a) {
       ? biped(a, m, bones, seed)
       : quadruped(a, m, frame, bones, seed)
   if (a.hunter) {
+    root.autoKit = automaticKit()
+    root.autoKit.visible = false
+    bones.rifle.add(root.autoKit)
     if (a.flask) {
       bones.bottle = flask()
       bones.chest.add(bones.bottle)
@@ -650,6 +691,7 @@ export function animal(a) {
     pitch = 0,
     bank = 0
   root.updatePose = (y, t, progress = 0) => {
+    if (root.autoKit) root.autoKit.visible = !!a.automatic
     if (bones.bottle) bones.bottle.visible = !!a.flask
     if (root.goggles?.visible)
       root.goggles.userData.wobble.value = 0.22 + 0.088 * sin(t * 5.1)

@@ -1,3 +1,4 @@
+import { forage, needs } from './feeding.js'
 import { cueStart, beat } from './romance.js'
 import { angle, direction, clamp, seedRandom } from './sim.js'
 import { claim, wanted } from './survival.js'
@@ -16,7 +17,8 @@ const names = [
   'Vale',
 ]
 export function initPack(g) {
-  g.packRandom = seedRandom(9922)
+  g.packRandom = seedRandom(g.seed ?? 9922)
+  g.lost = g.packMeals = 0
   g.courtship = null
   g.packCount = 0
   g.pupMarks = 0
@@ -31,11 +33,13 @@ export function initPack(g) {
     [-85, -51],
     [83, 27],
   ].entries()) {
+    const home =
+      g.tiles && i ? at(g.wolf, g.packRandom() * 2 * PI, hypot(x, z)) : { x, z }
     const a = {
-      x,
-      z,
-      home: { x, z },
+      ...home,
+      home,
       name: names[i],
+      food: 70 + i * 3,
       yaw: i * 2.4,
       steps: 0,
       speed: 0,
@@ -56,7 +60,8 @@ function family(g, a) {
     const pup = {
       ...at(a, a.yaw + PI + side * 0.86, 0.93),
       yaw: a.yaw,
-      name: a.name + '’s pup',
+      name: a.name + '’s pup ' + (side < 0 ? '1' : '2'),
+      food: 76,
       pup: true,
       joined: g.time,
       born: g.time,
@@ -223,11 +228,11 @@ function threats(g) {
   })
 }
 
-function intercept(wolf, dangers, assigned, adult) {
+function intercept(wolf, dangers, assigned) {
   let best,
     score = Infinity
   for (const a of dangers) {
-    if (a.dead || (!adult && !a.hunter)) continue
+    if (a.dead) continue
     const guards = assigned.get(a) || 0
     // Cover simultaneous shooters before piling onto the same target.
     const cost =
@@ -250,7 +255,7 @@ function help(g, a, target) {
   target.impact = { time: g.time, angle: direction(a, target), force: 0.95 }
   target.alert = target.sip = 0
   target.stun = 0.43
-  g.events.push('impact')
+  if (distance(a, g.wolf) < 18) g.events.push('impact')
   if (--target.hp > 0) {
     if (target.bear) target.angry = 6
     return
@@ -267,7 +272,7 @@ function help(g, a, target) {
     if (g.danger === target) g.danger = null
     g.takedowns++
   }
-  g.say('Pack takedown  ·  ' + target.kind)
+  if (a.member) g.say('Pack takedown  ·  ' + target.kind)
 }
 function patrol(g, a, dt) {
   a.patrol -= dt
@@ -308,6 +313,7 @@ function patrol(g, a, dt) {
 }
 export function packTick(g, dt, input) {
   const w = g.wolf
+  needs(g, dt)
   g.mate = null
   if (!g.hidden && !g.human && !g.lift && !g.dig) {
     for (const a of g.wolves)
@@ -326,14 +332,55 @@ export function packTick(g, dt, input) {
   }
   g.bondHeld = input.bond
   const dangers = threats(g),
-    assigned = new Map()
+    assigned = new Map(),
+    hunts = new Map()
+  const needFood =
+    (w.food < 45 &&
+      !g.actors.some(
+        (a) =>
+          a.dead &&
+          !a.eaten &&
+          !a.hunter &&
+          !a.playerFed &&
+          distance(a, w) < 42,
+      )) ||
+    g.wolves.some((a) => a.member && a.food < 55)
   for (const a of g.wolves) {
     a.bite = max(0, a.bite - dt)
     a.cool = max(0, a.cool - dt)
     const d = distance(a, w)
     let target,
       pace = 1.8
-    if (!a.member) {
+    const adult = !a.pup || g.time - a.born >= 60
+    a.wound = max(0, (a.wound || 0) - dt)
+    a.feeding = false
+    const danger = a.member && !a.wound && intercept(a, dangers, assigned)
+    const plan =
+      !danger &&
+      !a.wound &&
+      !(a.member && g.hidden) &&
+      !(!a.member && d < 4) &&
+      forage(g, a, dt, hunts, needFood)
+    if (!a.feeding) a.chew = 0
+    if (!plan) a.place = null
+    if (danger || plan) {
+      target = danger || plan.target
+      pace = danger ? (adult ? 10.8 : 8.6) : plan.pace
+      a.site = null
+      a.mark = 0
+      if (danger || plan.chase) {
+        const gap = distance(a, target)
+        if (!target.bear && !target.hunter && gap < 8) {
+          target.panic = 2
+          target.fleeFrom = { x: a.x, z: a.z }
+        }
+        if (gap < (adult ? 1.52 : 1.12) && g.clear(a, target)) {
+          a.yaw = direction(a, target)
+          if (!a.cool && !target.dead) help(g, a, target)
+          target = a
+        }
+      }
+    } else if (!a.member) {
       a.wait -= dt
       if (d < 5) {
         a.yaw += clamp(angle(direction(a, w) - a.yaw), -2 * dt, 2 * dt)
@@ -346,20 +393,7 @@ export function packTick(g, dt, input) {
         target = a.goal
       }
     } else {
-      const adult = !a.pup || g.time - a.born >= 60
-      a.wound = max(0, (a.wound || 0) - dt)
-      const danger = !a.wound && intercept(a, dangers, assigned, adult)
-      if (danger) {
-        target = danger
-        pace = adult ? 10.8 : 7.6
-        a.site = null
-        a.mark = 0
-        if (distance(a, danger) < (adult ? 1.52 : 1.12) && g.clear(a, danger)) {
-          target = a
-          a.yaw = direction(a, danger)
-          if (!a.cool && !danger.dead) help(g, a, danger)
-        }
-      } else if (!a.wound && g.time - a.joined < 2.25 && d < 5) {
+      if (!a.wound && g.time - a.joined < 2.25 && d < 5) {
         target = a
         a.yaw += clamp(angle(direction(a, w) - a.yaw), -3 * dt, 3 * dt)
       } else {
@@ -384,9 +418,11 @@ export function packTick(g, dt, input) {
             : min(13.2, 2.8 + distance(a, target) * 1.9)
       }
     }
-    const speed = distance(a, target) > 0.85 ? pace : 0
+    const speed =
+      distance(a, target) > (plan?.approach ? 0.12 : 0.85) ? pace : 0
     const yaw = speed ? g.steer(a, direction(a, target), speed) : a.yaw
-    const turn = clamp(angle(yaw - a.yaw), -dt * 6, dt * 6)
+    const turnRate = plan?.approach ? 12 : 6
+    const turn = clamp(angle(yaw - a.yaw), -dt * turnRate, dt * turnRate)
     a.yaw += turn
     a.turn = turn / dt
     const x = a.x,

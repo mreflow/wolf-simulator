@@ -230,7 +230,7 @@ export function drift(scene) {
     uniforms.time.value += dt * (1 + rain * 16 + game.storm * 2)
     uniforms.rain.value = rain
     uniforms.strength.value = game.storm
-    flakes.visible = !game.hidden
+    flakes.visible = !game.hidden && (!game.zone || game.storm > 0.1)
     geo.setDrawRange(0, 2400 + Math.floor(12100 * game.storm))
     uniforms.wind.value.x += Math.sin(game.wind) * dt * (0.6 + game.storm * 7.4)
     uniforms.wind.value.y -= Math.cos(game.wind) * dt * (0.6 + game.storm * 7.4)

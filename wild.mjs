@@ -123,8 +123,11 @@ try {
     const { sightingTick } = await import('/src/sighting.js')
     const rand = sim.random
     sim.random = () => 0
-    sim.nextSighting = 0
-    sightingTick(sim, 0.016)
+    for (let i = 0; i < 48 && !sim.bigfoot; i++) {
+      sim.wolf.yaw = (i * Math.PI) / 24
+      sim.nextSighting = 0
+      sightingTick(sim, 0.016)
+    }
     sim.random = rand
     sightingTick(sim, (sim.bigfoot.length * 0.55) / 1.94)
   })
@@ -295,9 +298,7 @@ try {
       const { dropBottle } = await import('/src/deep.js')
       dropBottle(sim, { x: 0, z: -1.5 })
     })
-    await p.waitForFunction(() => !!sim.pickup)
-    await p.keyboard.press('e')
-    await p.waitForFunction(() => sim.fury > 13 && !sim.pickup)
+    await p.waitForFunction(() => sim.fury > 13 && !sim.bottles.length)
   }
   await p.waitForFunction(() => sim.goggles > 0)
   await p.evaluate(() => {

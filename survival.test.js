@@ -159,6 +159,7 @@ test('only sustained takedowns bring helicopters and sleds, trees block aerial f
     g.random = () => 0
     for (let i = 1; i <= 21; i++) {
       const a = g.spawn('Hunter', 0, -1, 0)
+      a.flask = false // Isolate aerial damage from automatic invulnerability.
       g.connect(a)
       g.connect(a)
       assert.equal(g.stars, [1, 4, 8, 14, 21].filter((n) => i >= n).length)
@@ -210,8 +211,7 @@ test('a dropped bottle protects against damage and doubles bite strength, two bo
   g.connect(a)
   g.connect(a)
   assert.equal(g.bottles.length, 1)
-  advance(g, 0.65)
-  advance(g, 0.1, { use: true })
+  advance(g, 0.75)
   assert.ok(!g.bottles.length && g.fury > 14 && !g.goggles)
   g.gunshot(34)
   wounded(g, 27, 'Mauled by a bear')
@@ -223,8 +223,7 @@ test('a dropped bottle protects against damage and doubles bite strength, two bo
   b.flask = true
   g.connect(b)
   assert.ok(b.dead)
-  advance(g, 0.7)
-  advance(g, 0.1, { use: true })
+  advance(g, 0.8)
   assert.ok(g.goggles > 17)
   g.stars = 0
   advance(g, 19)
@@ -452,6 +451,7 @@ test('a fresh takedown diverts a lunging shark, keeps the bone and gives time to
   const fin = g.sharks[0]
   Object.assign(fin, { phase: 'breach', x: 0, z: 1, age: 0.3 })
   const h = g.spawn('Hunter', 0, -1, 0)
+  h.flask = false // The shark should be able to bite after the distraction.
   g.connect(h)
   g.connect(h)
   g.backup = 35

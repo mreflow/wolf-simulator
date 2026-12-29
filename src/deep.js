@@ -9,23 +9,20 @@ export function dropBottle(g, a) {
   g.bottles.push(item)
   a.flask = false
 }
-export function whiskeyTick(g, dt, use) {
+export function whiskeyTick(g, dt) {
   g.fury = max(0, g.fury - dt)
   g.goggles = max(0, g.goggles - dt)
   g.bottles = g.bottles.filter((b) => g.time - b.time < 85)
-  g.pickup = g.hidden
-    ? null
-    : g.bottles.find(
-        (b) =>
-          g.time - b.time > 0.55 &&
-          distance(g.wolf, b) < 2.75 &&
-          g.clear(g.wolf, b),
-      )
-  if (!g.pickup || !use) return false
-  g.bottles.splice(g.bottles.indexOf(g.pickup), 1)
+  if (g.hidden || g.lift || g.dig) return
+  const i = g.bottles.findIndex(
+    (b) =>
+      distance(g.wolf, b) < (g.time - b.time < 0.55 ? 1.1 : 1.9) &&
+      g.clear(g.wolf, b),
+  )
+  if (i < 0) return
+  g.bottles.splice(i, 1)
   if (g.time - g.lastDrink < 45) g.goggles = 18
   g.lastDrink = g.time
-  g.pickup = null
   g.fury = 15
   g.hurt = 0
   g.cooldown = 0
@@ -61,8 +58,6 @@ export function sharksTick(g, dt) {
   if (count > g.sharks.length) {
     const side = g.sharks.length ? 1 : -1
     let bearing = w.yaw + side * 0.63
-    if (hypot(w.x, w.z) > 109)
-      bearing = direction(w, { x: 0, z: 0 }) + side * 0.62
     const s = {
       x: w.x + sin(bearing) * 17,
       z: w.z - cos(bearing) * 17,

@@ -1,5 +1,6 @@
+import { span, regionAt } from './land.js'
+import { landscape, canopy } from './landscape.js'
 import { sightings } from './wildlife/bigfoot.js'
-import { shop } from './trade.js'
 import { fittingRoom } from './gear.js'
 import { companions } from './wolf.js'
 import { player } from './player.js'
@@ -66,9 +67,8 @@ function pine() {
   trunk.computeVertexNormals()
   return trunk
 }
-function forest(scene, objects, maps, manager) {
-  const rand = seedRandom(7331),
-    atlas = (maps.atlas = new T.TextureLoader(manager).load('/spruce.png'))
+function forest(scene, maps, manager) {
+  const atlas = (maps.atlas = new T.TextureLoader(manager).load('/spruce.png'))
   atlas.colorSpace = T.SRGBColorSpace
   atlas.anisotropy = 4
   const leaf = new T.MeshLambertMaterial({
@@ -143,94 +143,162 @@ function forest(scene, objects, maps, manager) {
     [crown, leaf],
     [cut(540, 170, 714, 375, true), leaf],
     [cut(536, 694, 718, 505), leaf],
+    [new T.PlaneGeometry(1, 1).translate(0, 0.5, 0), canopy()],
+    [
+      rock,
+      winterLight(
+        new T.MeshLambertMaterial({
+          map: maps.snow,
+          bumpMap: maps.bark,
+          bumpScale: 0.09,
+        }),
+      ),
+    ],
   ]
-  const batches = new Map(),
-    dummy = new T.Object3D()
-  function instance(type, x, y, z, w, h, l, rot, tint, tilt = 0) {
-    const key = type + ':' + Math.floor(x / 38) + ':' + Math.floor(z / 38)
-    if (!batches.has(key)) batches.set(key, { type, items: [] })
-    dummy.position.set(x, y, z)
-    dummy.scale.set(w, h, l)
-    dummy.rotation.set(0, rot, tilt, 'YXZ')
-    dummy.updateMatrix()
-    batches.get(key).items.push([dummy.matrix.clone(), tint])
-  }
-  for (const { x, z, r, h, rock } of objects) {
-    const y = height(x, z),
-      rot = rand() * PI
-    if (rock) {
-      instance(1, x, y - 0.19, z, r, h, r, rot, 0.7 + rand() * 0.35)
-      continue
+  return (tile) => {
+    const rand = seedRandom(tile.id),
+      objects = tile.objects
+    const batches = new Map(),
+      dummy = new T.Object3D()
+    function instance(type, x, y, z, w, h, l, rot, tint, tilt = 0) {
+      const key = type
+      if (!batches.has(key)) batches.set(key, { type, items: [] })
+      dummy.position.set(x, y, z)
+      dummy.scale.set(w, h, l)
+      dummy.rotation.set(0, rot, tilt, 'YXZ')
+      dummy.updateMatrix()
+      batches.get(key).items.push([dummy.matrix.clone(), tint])
     }
-    instance(0, x, y - 0.35, z, r, h, r, rot, 0.52 + rand() * 0.48)
-    const tint = 0.7 + rand() * 0.55
-    const spread = h * (0.27 + rand() * 0.23)
-    const low = rand() < 0.39
-    const lift = low ? 0.005 : 0.09 + rand() * 0.13
-    for (let i = 0; i < 3; i++)
-      instance(
-        2,
-        x,
-        y + h * lift,
-        z,
-        spread,
-        h * (1.05 - lift),
-        1,
-        rot + (i * PI) / 3,
-        tint,
-      )
-    for (let i = 0; i < 10; i++) {
-      const w = (0.27 + rand() * 0.18) * spread
-      instance(
-        3,
-        x,
-        y + h * (lift + 0.115 + 0.043 * i),
-        z,
-        w,
-        w * 0.54,
-        1,
-        rot + i * 2.4,
-        tint,
-        -rand() * 0.33,
-      )
+    for (const { x, z, r, h, rock, zone = 0 } of objects) {
+      const y = height(x, z),
+        rot = rand() * PI
+      if (rock) {
+        if (zone) {
+          const tint = new T.Color(
+            zone === 3 ? 0xb55e3c : 0x786751,
+          ).multiplyScalar(0.7 + rand() * 0.6)
+          instance(6, x, y - 0.16, z, r, h, r, rot, tint)
+          if (zone === 3)
+            for (let b = 0; b < 3; b++)
+              instance(
+                6,
+                x,
+                y + h * (0.15 + 0.23 * b),
+                z,
+                r * (1.06 - 0.09 * b),
+                h * 0.29,
+                r * (1.04 - 0.08 * b),
+                rot + 0.3 * b,
+                tint.clone().multiplyScalar(1.12 + 0.23 * b),
+              )
+        } else instance(1, x, y - 0.19, z, r, h, r, rot, 0.7 + rand() * 0.35)
+        continue
+      }
+      if (zone === 2 || (zone === 1 && rand() < 0.57)) {
+        const size = h * 0.78
+        instance(
+          0,
+          x,
+          y - 0.3,
+          z,
+          r,
+          size * 0.78,
+          r,
+          rot,
+          zone === 2 ? 1.34 : 0.85,
+        )
+        const shade = new T.Color(
+          zone === 2
+            ? [0xf88525, 0xcc461c, 0xffbd32][Math.floor(rand() * 3)]
+            : 0x78a244,
+        )
+        for (let b = 0; b < 4; b++)
+          instance(
+            5,
+            x,
+            y + size * 0.19,
+            z,
+            size * 1.09,
+            size * 0.9,
+            1,
+            rot + (PI * b) / 4,
+            shade.clone().multiplyScalar(0.9 + rand() * 0.7),
+          )
+        continue
+      }
+      instance(0, x, y - 0.35, z, r, h, r, rot, 0.52 + rand() * 0.48)
+      const tint = zone ? new T.Color(0x81b36e) : 0.7 + rand() * 0.55
+      const spread = h * (0.27 + rand() * 0.23)
+      const low = rand() < 0.39
+      const lift = low ? 0.005 : 0.09 + rand() * 0.13
+      for (let i = 0; i < 3; i++)
+        instance(
+          2,
+          x,
+          y + h * lift,
+          z,
+          spread,
+          h * (1.05 - lift),
+          1,
+          rot + (i * PI) / 3,
+          tint,
+        )
+      for (let i = 0; i < 10; i++) {
+        const w = (0.27 + rand() * 0.18) * spread
+        instance(
+          3,
+          x,
+          y + h * (lift + 0.115 + 0.043 * i),
+          z,
+          w,
+          w * 0.54,
+          1,
+          rot + i * 2.4,
+          tint,
+          -rand() * 0.33,
+        )
+      }
     }
+    for (let i = 0; i < 78; i++) {
+      const x = (tile.i + rand() - 0.5) * span,
+        z = (tile.j + rand() - 0.5) * span
+      if (Math.abs(x) < 1.8 && z > -15 && z < 2) continue
+      const w = 0.22 + rand() ** 2 * 1.49,
+        rot = rand() * PI,
+        tint =
+          regionAt(tile.seed, x, z) === 1
+            ? new T.Color(0x68a546)
+            : 0.45 + rand() * 0.5
+      for (let j = 0; j < 2; j++)
+        instance(
+          4,
+          x,
+          height(x, z) - 0.07,
+          z,
+          w,
+          w * 0.51,
+          1,
+          rot + 1.57 * j,
+          tint,
+        )
+    }
+    const chunks = []
+    for (const { type, items } of batches.values()) {
+      const mesh = new T.InstancedMesh(...types[type], items.length)
+      items.forEach(([m, t], i) => {
+        mesh.setMatrixAt(i, m)
+        mesh.setColorAt(i, t.isColor ? t : new T.Color(t, t, t))
+      })
+      mesh.receiveShadow = true
+      mesh.castShadow = type < 3 || type >= 5
+      mesh.computeBoundingSphere()
+      mesh.userData.range =
+        [97, 85, 100, 47, 56, 100, 90][type] + mesh.boundingSphere.radius
+      scene.add(mesh)
+      chunks.push(mesh)
+    }
+    return chunks
   }
-  for (let i = 0; i < 2600; i++) {
-    const x = rand() * 280 - 140,
-      z = rand() * 280 - 140
-    if (Math.abs(x) < 1.8 && z > -15 && z < 2) continue
-    const w = 0.22 + rand() ** 2 * 1.49,
-      rot = rand() * PI,
-      tint = 0.45 + rand() * 0.5
-    for (let j = 0; j < 2; j++)
-      instance(
-        4,
-        x,
-        height(x, z) - 0.07,
-        z,
-        w,
-        w * 0.51,
-        1,
-        rot + 1.57 * j,
-        tint,
-      )
-  }
-  const chunks = []
-  for (const { type, items } of batches.values()) {
-    const mesh = new T.InstancedMesh(...types[type], items.length)
-    items.forEach(([m, t], i) => {
-      mesh.setMatrixAt(i, m)
-      mesh.setColorAt(i, new T.Color(t, t, t))
-    })
-    mesh.receiveShadow = true
-    mesh.castShadow = type < 3
-    mesh.computeBoundingSphere()
-    mesh.userData.range =
-      [97, 85, 100, 47, 56][type] + mesh.boundingSphere.radius
-    scene.add(mesh)
-    chunks.push(mesh)
-  }
-  return chunks
 }
 export function createWorld(container) {
   const renderer = new T.WebGLRenderer({
@@ -254,26 +322,18 @@ export function createWorld(container) {
   const drawMuzzle = muzzle(camera, manager)
   const skybox = sky(manager)
   scene.add(skybox)
-  const ground = new T.PlaneGeometry(320, 320, 272, 272).rotateX(-PI / 2)
-  const p = ground.attributes.position
-  for (let i = 0; i < p.count; i++) p.setY(i, height(p.getX(i), p.getZ(i)))
-  ground.computeVertexNormals()
   const maps = surfaces(manager),
     { snow } = maps
-  const field = new T.Mesh(
-    ground,
-    winterLight(
-      new T.MeshStandardMaterial({
-        map: snow,
-        bumpMap: snow,
-        bumpScale: 0.034,
-        roughness: 0.8,
-      }),
-    ),
+  const groundMaterial = winterLight(
+    new T.MeshStandardMaterial({
+      map: snow,
+      bumpMap: snow,
+      bumpScale: 0.034,
+      roughness: 0.8,
+    }),
   )
-  snowDetail(field.material)
-  field.receiveShadow = true
-  scene.add(field)
+  groundMaterial.vertexColors = true
+  snowDetail(groundMaterial)
   const sun = new T.DirectionalLight(0xffcb8c, 4.6)
   sun.castShadow = true
   sun.shadow.mapSize.set(2048, 2048)
@@ -291,34 +351,20 @@ export function createWorld(container) {
   const ambient = new T.HemisphereLight(0xc0ddff, 0xa3aebc, 1.23)
   scene.add(ambient, sun, sun.target)
   const places = landmarks(scene),
-    detail = fieldDetails(scene, field.material),
+    detail = fieldDetails(scene, groundMaterial),
     thermal = heatVision()
   let follow
-  const objects = terrain(),
-    chunks = forest(scene, objects, maps, manager)
+  const objects = terrain()
+  const drawLandscape = landscape(
+    scene,
+    objects,
+    groundMaterial,
+    forest(scene, maps, manager),
+    undergrowth(scene, maps, maps.atlas),
+  )
   const snowfall = drift(scene)
-  undergrowth(scene, objects, chunks, maps, maps.atlas)
   const drawEffects = effects(scene)
   const drawMark = territory(scene)
-  const colors = new Float32Array(p.count * 3).fill(1)
-  // Bake contact darkening into the snow beneath tree roots and boulders.
-  for (const obj of objects) {
-    const ix = Math.round((obj.x / 320 + 0.5) * 272),
-      iz = Math.round((obj.z / 320 + 0.5) * 272)
-    for (let dx = -3; dx <= 3; dx++)
-      for (let dz = -3; dz <= 3; dz++) {
-        const i = ix + dx + (iz + dz) * 273
-        const d = Math.hypot(p.getX(i) - obj.x, p.getZ(i) - obj.z)
-        const shadow =
-          1 - 0.72 * Math.exp((-d * d) / (1.12 + obj.r * obj.r * 2))
-        for (let ch = 0; ch < 3; ch++) colors[3 * i + ch] *= shadow
-      }
-  }
-  // The wooden stall blocks sight and movement like a tall rock.
-  for (const dx of [-1.1, 0, 1.1])
-    objects.push({ x: shop.x + dx, z: shop.z - 1.6, h: 3, r: 1.07, rock: true })
-  ground.setAttribute('color', new T.BufferAttribute(colors, 3))
-  field.material.vertexColors = true
   const marker = new T.Vector3()
   const drawPrints = footprints(scene)
   function resize() {
@@ -448,10 +494,7 @@ export function createWorld(container) {
     skybox.position.copy(camera.position)
     sun.target.position.set(w.x, 0, w.z)
     sun.position.copy(sun.target.position).addScaledVector(sunDir, 65)
-    for (const mesh of chunks)
-      mesh.visible =
-        mesh.boundingSphere.center.distanceTo(camera.position) <
-        mesh.userData.range
+    drawLandscape(game, camera)
     actors.forEach((o, i) => {
       const a = game.actors[i]
       o.visible = !a.eaten && Math.hypot(a.x - w.x, a.z - w.z) < 76
