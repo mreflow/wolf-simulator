@@ -9,7 +9,13 @@
     "build": "vite build",
     "test:browser": "node browser.mjs",
     "test:wild": "node wild.mjs",
-    "test:blind": "node blind.mjs"
+    "test:frontier": "node frontier.mjs",
+    "test:blind": "node blind.mjs",
+    "predev": "node scripts/bake.mjs",
+    "prebuild": "node scripts/bake.mjs",
+    "benchmark": "node benchmark.mjs",
+    "test:evolution": "node evolution.mjs",
+    "test:production": "npm run build && node production.mjs"
   },
   "keywords": [],
   "author": "",

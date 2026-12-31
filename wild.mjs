@@ -154,7 +154,7 @@ try {
   await photo('human')
   await p.evaluate(() => {
     place(0, 0, 111, 0, 0.45)
-    Object.assign(sim.ufo, { x: 0, z: -16, age: 6, y: 13 })
+    sim.ufo = { x: 0, z: -16, age: 6, y: 13 }
   })
   await photo('ufo')
   await p.evaluate(() => {

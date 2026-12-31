@@ -3,7 +3,7 @@ import * as T from 'three'
 // Project the coat onto a curved bridge in eye space. The nose sits farther
 // from the eyes than the cheeks, so the jaw can lift naturally into a bite.
 export function muzzle(camera, manager) {
-  const coat = new T.TextureLoader(manager).load('/muzzle.png')
+  const coat = new T.TextureLoader(manager).load('/muzzle.webp')
   coat.colorSpace = T.SRGBColorSpace
   coat.anisotropy = 4
   const surface = new T.PlaneGeometry(1, 1, 64, 44)

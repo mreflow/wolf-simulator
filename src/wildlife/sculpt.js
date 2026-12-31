@@ -439,13 +439,19 @@ export class Body {
       set('coat', T.Float32BufferAttribute, this.s, 4)
       set('skinIndex', T.Uint16BufferAttribute, this.i, 4)
       set('skinWeight', T.Float32BufferAttribute, this.w, 4)
-      g.setIndex(this.index)
+      g.setIndex(
+        Array.isArray(this.index)
+          ? this.index
+          : new T.BufferAttribute(this.index, 1),
+      )
     } else {
       for (const [name, a] of Object.entries(shells.attributes))
         g.setAttribute(name, a)
       const hair = []
       for (let i = 0; i < this.index.length; i += 3) {
-        const [a, b, c] = this.index.slice(i, i + 3)
+        const a = this.index[i],
+          b = this.index[i + 1],
+          c = this.index[i + 2]
         if (max(this.s[a * 4], this.s[b * 4], this.s[c * 4]) > least)
           hair.push(a, b, c)
       }

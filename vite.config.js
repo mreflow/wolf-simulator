@@ -12,6 +12,10 @@ export default defineConfig({
               name: 'three-renderer',
               test: /three\/build\/three\.module\.js$/,
             },
+            {
+              name: 'wildlife-models',
+              test: /src\/wildlife\/(bear|deer|hare|hound|hunter|kangaroo|moonwalker|sculpt|wolf)\.js$/,
+            },
           ],
         },
       },

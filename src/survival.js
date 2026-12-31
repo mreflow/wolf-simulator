@@ -1,3 +1,5 @@
+import { board } from './frontier.js'
+import { escort } from './pressure.js'
 import { gearFactor } from './trade.js'
 import { sightingTick } from './sighting.js'
 import { whiskeyTick } from './deep.js'
@@ -91,10 +93,19 @@ function climate(g, dt) {
   g.night = clamp(min(t - 77, 180 - t) / 16, 0, 1)
   g.full = g.day % 3 === 1 && g.night > 0.45
   const was = g.human
-  g.shift = clamp(g.shift + (dt * (g.full ? 1 : -1)) / 1.6, 0, 1)
+  if (!g.hybrid) g.humanHybrid = false
+  const shifting =
+    !g.robot && (g.hybrid ? g.humanHybrid : g.full || g.curse > 0)
+  g.shift = clamp(g.shift + (dt * (shifting ? 1 : -1)) / 1.6, 0, 1)
   g.human = g.shift > 0.5
   if (was !== g.human) {
-    g.say(g.human ? 'Full moon  ·  Human form' : 'Dawn  ·  Wolf form')
+    g.say(
+      g.human
+        ? g.curse
+          ? 'Rabid bite  ·  Were-human'
+          : 'Full moon  ·  Human form'
+        : 'Wolf form',
+    )
     g.events.push('transform')
     if (g.human) {
       // Release even a nearly complete aim before the next shot.
@@ -116,7 +127,7 @@ function climate(g, dt) {
     : g.zone || rain || (late && g.day % 2 === 0)
       ? 'Rain'
       : 'Blizzard'
-  const protectedArea = g.hidden || g.atCamp
+  const protectedArea = g.hidden || g.atCamp || g.inCave
   const exposure = g.weather === 'Blizzard' ? 7 : g.weather === 'Rain' ? 3 : 0
   g.cold = clamp(
     g.cold +
@@ -124,7 +135,11 @@ function climate(g, dt) {
         (protectedArea
           ? -15
           : exposure
-            ? exposure * g.storm * (g.cover ? 0.3 : 1) * gearFactor(g, 'cold')
+            ? exposure *
+              g.storm *
+              (g.cover ? 0.3 : 1) *
+              gearFactor(g, 'cold') *
+              (g.wrap ? 0.5 : 1)
             : -5),
     0,
     100,
@@ -136,7 +151,7 @@ function climate(g, dt) {
 }
 export function wounded(g, n, reason) {
   if (g.hidden || g.end || g.fury) return
-  g.wolf.hp = max(0, g.wolf.hp - n)
+  g.wolf.hp = max(0, g.wolf.hp - n * (1 - g.defense / 100))
   if (reason === 'Mauled by a bear') g.limp = max(16, g.limp)
   g.hurt = 0.62
   g.feed = 0
@@ -176,9 +191,9 @@ function patrol(g, dt) {
   g.backup -= dt
   if (g.backup <= 0) {
     const live = g.actors.filter((a) => a.hunter && !a.dead && !a.eaten).length
-    const extra = min(3, Math.floor(g.packCount / 6), g.stars - 1)
+    const extra = min(3, Math.floor(g.pressure / 3))
     const n = min(
-      6 + 2 * g.stars + extra - live,
+      min(18, 6 + 2 * g.stars + extra) - live,
       Math.ceil(g.stars / 2) + extra,
     )
     for (let j = 0; j < n; j++) {
@@ -194,8 +209,9 @@ function patrol(g, dt) {
       a.backup = true
       g.investigate(a, w)
       a.search = 25
+      escort(g, a, j)
     }
-    g.backup = 30 - 4 * g.stars
+    g.backup = max(7, (30 - 4 * g.stars) * (1 - 0.035 * g.pressure))
   }
   const h = g.heli
   if (!h) return
@@ -228,18 +244,40 @@ function visitors(g, dt) {
   const w = g.wolf
   if (g.cycle >= 102 && g.cycle < 135 && g.flightDay !== g.day) {
     g.flightDay = g.day
-    g.ufo = { x: w.x + sin(w.yaw) * 24, z: w.z - cos(w.yaw) * 24, age: 0 }
-    g.say('Lights overhead  ·  Find trees')
+    const firstNight = g.day === 1
+    if (!firstNight && (g.day <= (g.lastVisit ?? -2) + 2 || g.random() >= 0.12))
+      return
+    g.lastVisit = g.day
+    g.ufo = {
+      x: w.x + sin(w.yaw) * 24,
+      z: w.z - cos(w.yaw) * 24,
+      age: 0,
+      firstNight,
+    }
+    g.say(
+      firstNight
+        ? 'UFO locked on  ·  Prepare for abduction'
+        : 'Lights overhead  ·  Find trees',
+    )
     g.events.push('ufo')
   }
   const u = g.ufo
   if (!u) return
   u.age += dt
-  const pick = g.actors
-    .filter((a) => !a.dead && !a.eaten && !shelter(g, a) && distance(a, w) < 33)
-    .sort((a, b) => distance(a, u) - distance(b, u))[0]
-  const target = u.age < 8 && pick ? pick : w
-  const pace = min(1, (dt * 6) / max(0.01, distance(target, u)))
+  // The first ship closes on the player over four seconds, then matches
+  // their movement. Later ships can chase wildlife and be outrun.
+  let target = w
+  if (!u.firstNight && u.age < 8) {
+    target =
+      g.actors
+        .filter(
+          (a) => !a.dead && !a.eaten && !shelter(g, a) && distance(a, w) < 33,
+        )
+        .sort((a, b) => distance(a, u) - distance(b, u))[0] ?? w
+  }
+  const pace = u.firstNight
+    ? min(1, dt / max(0.001, 4 - u.age + dt))
+    : min(1, (dt * 6) / max(0.01, distance(target, u)))
   u.x += (target.x - u.x) * pace
   u.z += (target.z - u.z) * pace
   u.y = height(u.x, u.z) + 13 + sin(u.age * 2) * 0.45
@@ -252,7 +290,11 @@ function visitors(g, dt) {
       u.age > 1.5 &&
       !u.exit &&
       distance(a, u) < 5.6 &&
-      !(player ? g.hidden || g.cover : shelter(g, a))
+      (player ? u.firstNight || (!g.hidden && !g.cover) : !shelter(g, a))
+    if (player && beam && u.firstNight) {
+      g.hidden = false
+      g.dig = 0
+    }
     a.pull = clamp(
       (a.pull || 0) + dt * (beam ? (player ? 0.235 : 0.56) : -1.2),
       0,
@@ -261,7 +303,7 @@ function visitors(g, dt) {
     a.lift = max(0, (a.pull - 0.48) / 0.52) ** 2 * 10
     if (player) g.lift = a.lift
     if (a.pull === 1) {
-      if (player) g.end = 'Abducted'
+      if (player) return board(g)
       else {
         a.eaten = true
         a.abducted = true
@@ -274,7 +316,7 @@ function visitors(g, dt) {
 }
 export function tickWilds(g, dt, input) {
   const w = g.wolf
-  g.cover = shelter(g, w)
+  g.cover = g.inCave || shelter(g, w)
   g.atCamp = distance(w, camp) < 3.4
   for (const k of ['campWait', 'boost', 'howlWait', 'howl'])
     g[k] = max(0, g[k] - dt)
@@ -289,6 +331,9 @@ export function tickWilds(g, dt, input) {
     }
   } else if (
     input.dig &&
+    !g.jumpHeight &&
+    !g.pinned &&
+    !g.wet &&
     !g.digLatch &&
     !input.feed &&
     !input.mark &&

@@ -1,3 +1,12 @@
+import { prebaked } from './rig-file.js'
+import { readGeometry, bakedParts } from './geometry-file.js'
+import { dreamArt } from './dream-art.js'
+import { critterArt } from './critter-art.js'
+import { qualityFor, frameBudget } from './performance.js'
+import { frontierArt } from './frontier-art.js'
+import { pursuitArt } from './pursuit-art.js'
+import { pondArt } from './pond-art.js'
+import { aboard } from './aboard.js'
 import { span, regionAt } from './land.js'
 import { landscape, canopy } from './landscape.js'
 import { sightings } from './wildlife/bigfoot.js'
@@ -35,7 +44,7 @@ function surfaces(manager) {
   }
   bark.repeat.set(1, 8)
   snow.repeat.set(83, 83)
-  new T.ImageLoader(manager).load('/surfaces.png', (img) => {
+  new T.ImageLoader(manager).load('/surfaces.webp', (img) => {
     for (const [i, tex] of [bark, snow].entries()) {
       const tile = document.createElement('canvas')
       const n = (tile.width = tile.height = Math.floor(img.width / 2) - 6)
@@ -68,7 +77,7 @@ function pine() {
   return trunk
 }
 function forest(scene, maps, manager) {
-  const atlas = (maps.atlas = new T.TextureLoader(manager).load('/spruce.png'))
+  const atlas = (maps.atlas = new T.TextureLoader(manager).load('/spruce.webp'))
   atlas.colorSpace = T.SRGBColorSpace
   atlas.anisotropy = 4
   const leaf = new T.MeshLambertMaterial({
@@ -262,6 +271,14 @@ function forest(scene, maps, manager) {
     for (let i = 0; i < 78; i++) {
       const x = (tile.i + rand() - 0.5) * span,
         z = (tile.j + rand() - 0.5) * span
+      if (
+        regionAt(tile.seed, x, z) === 3 ||
+        (tile.pond &&
+          Math.hypot(x - tile.pond.x, z - tile.pond.z) <
+            tile.pond.radius + 1) ||
+        (tile.cave && Math.hypot(x - tile.cave.x, z - tile.cave.z + 3) < 9)
+      )
+        continue
       if (Math.abs(x) < 1.8 && z > -15 && z < 2) continue
       const w = 0.22 + rand() ** 2 * 1.49,
         rot = rand() * PI,
@@ -367,13 +384,17 @@ export function createWorld(container) {
   const drawMark = territory(scene)
   const marker = new T.Vector3()
   const drawPrints = footprints(scene)
+  const budget = frameBudget()
+  let quality = qualityFor('high', 0),
+    shadowAge = 1
+  sun.shadow.autoUpdate = false
   function resize() {
     // Bound fill rate on 4K/5K displays while keeping the UI at native resolution.
     renderer.setPixelRatio(
       Math.min(
         devicePixelRatio,
-        1.65,
-        Math.sqrt(7000000 / (innerWidth * innerHeight)),
+        quality.ratio,
+        Math.sqrt(quality.pixels / (innerWidth * innerHeight)),
       ),
     )
     renderer.setSize(innerWidth, innerHeight)
@@ -385,12 +406,47 @@ export function createWorld(container) {
   const drawEncounter = encounters(scene),
     drawSighting = sightings(scene),
     drawPack = companions(scene, winterLight)
+  const drawFrontier = frontierArt(scene)
+  const drawPursuit = pursuitArt(scene)
+  const drawPonds = pondArt(scene)
+  let drawCritters
+  let dream
+  const drawAboard = aboard(renderer)
   const lit = new WeakSet()
   let actors = [],
     old,
     bob = 0,
     lean = 0
   function render(game, dt, settings) {
+    if (!dream) {
+      dream = dreamArt(scene, camera, renderer)
+      drawCritters = critterArt(scene)
+      void prebaked(['Special'], bakedParts, readGeometry)
+    }
+    if (game.aboard) {
+      dream.clear(actors)
+      return drawAboard(game, dt)
+    }
+    let crowd = 0
+    for (const list of [game.actors, game.wolves, game.strangers])
+      for (const a of list)
+        if (
+          !a.eaten &&
+          (a.x - game.wolf.x) ** 2 + (a.z - game.wolf.z) ** 2 < 22 ** 2
+        )
+          crowd++
+    const next = budget(settings.quality, crowd, dt)
+    if (next !== quality) {
+      const res = next.pixels !== quality.pixels
+      quality = next
+      if (res) resize()
+      sun.shadow.mapSize.set(quality.shadows, quality.shadows)
+      shadowAge = 1
+    }
+    shadowAge += dt
+    sun.shadow.needsUpdate =
+      old !== game || shadowAge + 0.0001 >= 1 / quality.hz
+    if (sun.shadow.needsUpdate) shadowAge = 0
     if (old !== game) {
       actors.forEach((o) => {
         o.dispose()
@@ -439,6 +495,10 @@ export function createWorld(container) {
     drawSighting(game)
     detail(game)
     dt *= game.vision ? 0.35 : 1
+    drawFrontier(game, dt)
+    drawPursuit(game, dt)
+    drawPonds(game, dt)
+    drawCritters(game, dt)
     drawPack(game, dt)
     const { wolf: w, time: t, steps } = game
     const stride = Math.min(1, game.speed / 8),
@@ -494,24 +554,32 @@ export function createWorld(container) {
     skybox.position.copy(camera.position)
     sun.target.position.set(w.x, 0, w.z)
     sun.position.copy(sun.target.position).addScaledVector(sunDir, 65)
-    drawLandscape(game, camera)
+    drawLandscape(game, camera, quality.range)
     actors.forEach((o, i) => {
       const a = game.actors[i]
-      o.visible = !a.eaten && Math.hypot(a.x - w.x, a.z - w.z) < 76
+      const distance = Math.hypot(a.x - w.x, a.z - w.z)
+      o.visible = !a.eaten && distance < 76
+      if (!o.visible) return
+      o.detail(quality, distance)
       if (o.vehicle) o.vehicle.visible = !!a.sled
       if (o.goggles) o.goggles.visible = !!game.goggles && !a.dead
-      if (o.visible) thermal(o, game.vision && !a.dead)
-      if (o.visible)
-        o.updatePose(
-          height(a.x, a.z) + (a.lift || 0),
-          t,
-          a === game.markSpot ? game.markProgress : 0,
-        )
+      thermal(o, game.vision && !a.dead)
+      if (distance > 32 && !a.dead && !a.lift && !a.alert && o.poseAt > t) {
+        o.position.set(a.x, height(a.x, a.z), a.z)
+        return
+      }
+      o.poseAt = t + (distance > 52 ? 0.1 : 0.05)
+      o.updatePose(
+        height(a.x, a.z) + (a.lift || 0),
+        t,
+        a === game.markSpot ? game.markProgress : 0,
+      )
     })
     drawMark(game, actors, camera, dt, bodyYaw)
     drawPrints(game)
-    snowfall(game, dt)
+    snowfall(game, dt, quality.particles)
     drawEffects(game, camera, bodyYaw, actors)
+    dream(game, dt, actors, settings)
     renderer.render(scene, camera)
   }
   function project(a, offset) {
@@ -528,6 +596,7 @@ export function createWorld(container) {
   }
   let room
   function fitting(display, dt) {
+    dream.clear(actors)
     room ||= fittingRoom(renderer)
     room(display, dt)
   }
@@ -537,6 +606,7 @@ export function createWorld(container) {
     render,
     fitting,
     project,
+    info: renderer.info,
     canvas: renderer.domElement,
   }
 }

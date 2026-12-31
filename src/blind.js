@@ -16,11 +16,11 @@ import { clamp } from './sim.js'
 
 const learnt = 'frostpine.blind.learnt'
 const keysHelp =
-  'W A S D moves, left and right arrows turn. Shift sprints, C stalks. Hold Space to bite, and keep holding it over prey to eat. ' +
+  'W A S D moves, left and right arrows turn. Shift sprints, C stalks. Space jumps. Hold Z to bite, throw rocks or fire a collected rifle as a human, and keep holding it over prey to eat. ' +
   'X turns you toward the thing you track. Hold it to stay on a running target. ' +
-  'Number keys track the nearest thing and press again for the next one. 1 prey, 2 threats, 3 lone wolves, 4 barbecue, 5 wolf shop, 6 loot and carcasses, 7 tree cover, 8 your territory, 0 stops tracking. ' +
+  'Number keys track the nearest thing and press again for the next one. 1 prey, 2 threats, 3 lone wolves, 4 barbecue, 5 wolf shop, 6 loot and carcasses, 7 tree cover, 8 your territory, 9 caves, ponds, cores and dealers, 0 stops tracking. ' +
   'N says where the tracked thing is. I describes your surroundings. K says health, stamina and food. J reads each packmate’s food, even while paused. L says your heading and location. O says your progress. ' +
-  'M held marks territory. H howls. B held digs a den. E eats at the barbecue. Walk over bones and whiskey to collect them. G mates with a lone wolf. R enters the shop. F held slows time. ' +
+  'M held marks territory. H howls. B held digs a den. E eats mushrooms or barbecue food, buys from a dealer, or disarms a trap when held nearby. Walk over bones and whiskey to collect them. In human form, walk over a hunter for five rifle rounds. G mates with a lone wolf. R enters the shop. F held slows time. ' +
   'Comma and period read old messages. Control stops speech. Page up and page down change the speech rate. ' +
   'F3 switches between the built-in voice and your screen reader. F4 teaches the sounds. F2 turns blind mode off. Escape pauses and resumes.'
 
@@ -103,7 +103,7 @@ const lessons = (ears) => [
   ],
   [
     'Carcass',
-    'Prey you can eat. Stand still and hold Space.',
+    'Prey you can eat. Stand still and hold Z.',
     () => ears.cues.meal(),
   ],
   [
@@ -115,7 +115,7 @@ const lessons = (ears) => [
   ['Rock', 'You ran into a rock.', () => ears.hit('rock')],
   [
     'Tree cover',
-    'You are under branches. Helicopters and UFOs cannot reach you.',
+    'Branches block helicopters and all UFOs except the first night’s ship.',
     () => ears.hit('cover'),
   ],
   ['Entering your territory', 'Stamina returns faster here.', ears.cues.home],
@@ -134,8 +134,46 @@ const lessons = (ears) => [
     () => ears.hit('helicopter'),
   ],
   ['Snowmobile', 'A hunter driving fast.', () => ears.hit('snowmobile')],
-  ['UFO', 'Get under a tree or into a den.', () => ears.hit('ufo')],
-  ['UFO beam', 'It is pulling you up. Run for a tree.', ears.cues.pull],
+  [
+    'UFO',
+    'The first night’s ship always takes you. On later nights, hide under trees or in a den.',
+    () => ears.hit('ufo'),
+  ],
+  [
+    'Hunter trap',
+    'Hold E from two meters away to disarm, or jump.',
+    () => ears.cues.trap(),
+  ],
+  [
+    'Cave',
+    'Enter for shelter and a robot core. Watch the guard.',
+    () => ears.cues.cave(),
+  ],
+  [
+    'Pond',
+    'Alligator water. Back up or jump to escape a snap.',
+    () => ears.cues.pond(),
+  ],
+  ...[
+    'Hound',
+    'Caveman',
+    'Rabid human',
+    'Alligator',
+    'Kangaroo',
+    'Bigfoot',
+    'Yeti',
+  ].map((kind) => [
+    kind,
+    ['Bigfoot', 'Yeti'].includes(kind)
+      ? 'Defense dealer. Press E to trade.'
+      : 'A nearby threat. Track with 2.',
+    () => ears.cues.stranger(kind),
+  ]),
+  [
+    'UFO beam',
+    'It is pulling you up. After the first night, run for a tree.',
+    ears.cues.pull,
+  ],
 ]
 const urgent =
   /^Hit|aiming|^Automatic rifle|^Burst|shark|Air patrol|UFO|Lights overhead|Bear fighting|Freezing|^Threat/i
@@ -167,7 +205,7 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
     ({ title: document.querySelector('main'), shop: $('counter') })[state()] ||
     $('panel')
   const items = () =>
-    [...container().querySelectorAll('button,input')].filter(
+    [...container().querySelectorAll('button,input,select,summary')].filter(
       (el) => !el.disabled && el.getClientRects().length,
     )
   function words(node) {
@@ -178,6 +216,12 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
   }
   function label(el) {
     if (!el || el === document.body) return ''
+    if (el.tagName === 'SELECT')
+      return (
+        'Graphics, ' +
+        el.selectedOptions[0]?.textContent +
+        '. Left or right to change.'
+      )
     if (el.tagName === 'INPUT')
       return (
         words(el.closest('label')) +
@@ -212,9 +256,11 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
       shop: 'Wolf shop. ' + $('balance').textContent,
     }[s]
     if (!text) {
-      const lines = [...$('panel').querySelectorAll('h2,p,.row')].map((el) =>
-        spoken(words(el).replaceAll('Best', '. Best')),
-      )
+      const lines = [
+        ...$('panel').querySelectorAll(
+          'h2,p:not(details p),.row:not(details .row)',
+        ),
+      ].map((el) => spoken(words(el).replaceAll('Best', '. Best')))
       text = lines.join('. ')
       if (s === 'pause' && game()?.packCount) text += '. Press J for pack food.'
       if (s === 'guide')
@@ -241,6 +287,12 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
   })
   document.addEventListener('click', (e) => {
     const button = e.target.closest?.('button')
+    if (on && e.target.closest?.('#milestones summary')) {
+      const details = $('milestones')
+      return answer(
+        details.open ? 'Closing achievements' : spoken(words(details)),
+      )
+    }
     if (!on || !button) return
     const s = state()
     if (button.id === 'audio') return answer(label(button))
@@ -310,11 +362,11 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
   // ---- First hunt
   const tutorial = [
     [
-      'A stag stands straight ahead. Hold W, Shift and Space together to charge and bite it. If it runs, also hold X to stay on it.',
+      'A stag stands straight ahead. Hold W, Shift and Z together to charge and bite it. If it runs, also hold X to stay on it.',
       (g) => g.actors.some((a) => a.dead && !a.hunter && !a.eaten) || g.count,
     ],
     [
-      'Prey down. Let go of W, and hold Space for three seconds to eat.',
+      'Prey down. Let go of W, and hold Z for three seconds to eat.',
       (g) => g.count,
     ],
     [
@@ -474,6 +526,20 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
         return true
       }
       if (s !== 'play') {
+        const el = document.activeElement
+        if (
+          el?.tagName === 'SELECT' &&
+          ['ArrowLeft', 'ArrowRight'].includes(e.code)
+        ) {
+          el.selectedIndex = clamp(
+            el.selectedIndex + (e.code === 'ArrowLeft' ? -1 : 1),
+            0,
+            el.options.length - 1,
+          )
+          el.dispatchEvent(new Event('change'))
+          answer(label(el))
+          return true
+        }
         if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
           walk(e.code === 'ArrowDown' ? 1 : -1)
           return true
@@ -485,7 +551,7 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
         return false
       }
       if (e.code === 'Tab') return true
-      const digit = /^(?:Digit|Numpad)([0-8])$/.exec(e.code)
+      const digit = /^(?:Digit|Numpad)([0-9])$/.exec(e.code)
       const g = game()
       if (digit) {
         if (!e.repeat) track(+digit[1])
@@ -515,7 +581,7 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
       }
       if (e.code === 'KeyX') {
         if (e.repeat) return true
-        if (!target) track(kind || 1)
+        if (!target && !g.aboard) track(kind || 1)
         turning = !!target
         this.held = true
         return true
@@ -530,8 +596,29 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
     /** Turns the wolf toward the tracked target, at the pace of a mouse. */
     steer(dt, manual) {
       const g = game()
+      if (on && g?.aboard?.phase === 'fight' && this.held && !manual) {
+        const s = g.aboard
+        let best,
+          dist = Infinity
+        for (const a of s.aliens) {
+          if (a.dead) continue
+          const d = Math.hypot(a.x - s.x, a.z - s.z)
+          if (d < dist) {
+            best = a
+            dist = d
+          }
+        }
+        if (best)
+          g.wolf.yaw += clamp(
+            bearing({ x: s.x, z: s.z, yaw: g.wolf.yaw }, best),
+            -6 * dt,
+            6 * dt,
+          )
+        return
+      }
       if (!on || !turning) return
-      if (manual || !target || g.courtship) return void (turning = false)
+      if (manual || !target || g.courtship || g.aboard)
+        return void (turning = false)
       const rel = bearing(g.wolf, target)
       g.wolf.yaw += clamp(rel, -4.5 * dt, 4.5 * dt)
       if (Math.abs(rel) > 0.03 || this.held) return
@@ -546,6 +633,19 @@ export function createBlind({ settings, state, game, best, pause, changed }) {
       for (const text of messages)
         if (minor.test(text)) voice.log(spoken(text))
         else say(spoken(text), urgent.test(text))
+      if (g.aboard) {
+        if (seen.phase !== g.aboard.phase) {
+          seen.phase = g.aboard.phase
+          if (seen.phase === 'scan') say('Press Enter to break loose.')
+          if (seen.phase === 'fight')
+            say(
+              'Hold X to face the nearest alien, W to approach, and Z to attack.',
+            )
+        }
+        ears.still()
+        return
+      }
+      seen.phase = null
       if (seen.hp - g.wolf.hp > 9) say('Health ' + Math.ceil(g.wolf.hp))
       if (g.wolf.hp > seen.hp || seen.hp - g.wolf.hp > 1) seen.hp = g.wolf.hp
       if (g.stars !== seen.stars)

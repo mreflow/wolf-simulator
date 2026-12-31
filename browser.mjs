@@ -67,6 +67,11 @@ try {
     false,
   )
   console.log('game started without pointer lock')
+  await p.keyboard.down('Space')
+  await p.waitForFunction(() => sim.jumpHeight > 0.6)
+  assert.equal(await p.evaluate(() => sim.bite), 0)
+  await p.keyboard.up('Space')
+  await p.waitForFunction(() => sim.jumpHeight === 0)
   await p.keyboard.down('w')
   await p.waitForFunction(() => sim.wolf.z < -0.8)
   await p.keyboard.up('w')
@@ -175,7 +180,7 @@ try {
   console.log('restart verified')
   await p.keyboard.down('Shift')
   await p.keyboard.down('w')
-  await p.keyboard.down('Space')
+  await p.keyboard.down('z')
   await p.waitForFunction(() => sim.actors[0].dead || sim.time > 9)
   assert.ok(
     await p.evaluate(() => sim.actors[0].dead),
@@ -187,7 +192,7 @@ try {
   )
   await p.keyboard.up('w')
   await p.keyboard.up('Shift')
-  await p.keyboard.up('Space')
+  await p.keyboard.up('z')
   await p.screenshot({ path: '/tmp/frost-stag-down.jpg' })
   await p.close()
   const m = await start(true)
@@ -206,7 +211,7 @@ try {
     for (const a of sim.actors) a.eaten = !a.hunter
     Object.assign(sim.actors[3], { x: 0, z: -1.6, yaw: Math.PI, alert: 0.5 })
   })
-  const paw = await m.locator('[data-code="Space"]').boundingBox()
+  const paw = await m.locator('[data-code="KeyZ"]').boundingBox()
   const touch = await m.context().newCDPSession(m)
   await touch.send('Input.dispatchTouchEvent', {
     type: 'touchStart',

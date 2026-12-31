@@ -1,3 +1,4 @@
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { collapse, supports } from './ragdoll.js'
 import { flask } from './objects.js'
 import { bear, bearBones } from './wildlife/bear.js'
@@ -578,6 +579,12 @@ function automaticKit() {
     })
     mag.translate(0, 0, -0.02).rotateY(Math.PI / 2)
     add(mag, -0.019, -0.131)
+    const pieces = rifleKit.children.map((mesh) => {
+      mesh.updateMatrix()
+      const geo = mesh.geometry
+      return (geo.index ? geo.toNonIndexed() : geo).applyMatrix4(mesh.matrix)
+    })
+    rifleKit = new T.Mesh(mergeGeometries(pieces), steel)
   }
   return rifleKit.clone()
 }
@@ -620,14 +627,21 @@ export function animal(a) {
     const d = eyeAt
       .setFromMatrixPosition(camera.matrixWorld)
       .distanceTo(root.position)
-    m.shells.instanceCount =
-      d > 15 ? 0 : d > 11 ? 4 : d > 5.5 || coarse ? 8 : 16
+    m.shells.instanceCount = Math.min(
+      root.furLimit ?? 16,
+      d > 15 ? 0 : d > 11 ? 4 : d > 5.5 || coarse ? 8 : 16,
+    )
   }
   close.add(skinned(m.near, skin, true), fur)
   const lod = new T.LOD()
   lod.addLevel(close, 0, 0)
   lod.addLevel(skinned(m.distant, skin, true), m.far, 0.08)
   root.add(lod)
+  root.detail = (quality, distance) => {
+    // Keep the player and close encounters detailed even amid a crowd.
+    lod.levels[1].distance = m.far * (a.player ? 1 : quality.lod)
+    root.furLimit = a.player || distance < 3.5 ? 16 : quality.fur
+  }
 
   const seed = abs(sin(a.x * 12.9898 + a.z * 78.233) * 43758.5453) % 1
   const pose =
@@ -691,7 +705,10 @@ export function animal(a) {
     pitch = 0,
     bank = 0
   root.updatePose = (y, t, progress = 0) => {
-    if (root.autoKit) root.autoKit.visible = !!a.automatic
+    if (root.autoKit) {
+      root.autoKit.visible = !!a.automatic && !a.rifleTaken
+      if (a.rifleTaken) bones.rifle.scale.setScalar(0.0001)
+    }
     if (bones.bottle) bones.bottle.visible = !!a.flask
     if (root.goggles?.visible)
       root.goggles.userData.wobble.value = 0.22 + 0.088 * sin(t * 5.1)

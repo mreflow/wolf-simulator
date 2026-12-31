@@ -3,6 +3,7 @@ import * as T from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { seedRandom, height } from './sim.js'
 import { winterLight } from './atmosphere.js'
+import { fern, mulga, saltbush, spinifex } from './flora.js'
 
 const { sin, cos, PI } = Math
 // A dry-grass tuft including fine stems and seed heads. Shared by all patches.
@@ -89,6 +90,20 @@ function fir(rand) {
   }
   return mergeGeometries(layers)
 }
+const names = [
+  'tussock',
+  'fir',
+  'bed',
+  'sapling',
+  'spinifex',
+  'saltbush',
+  'mulga',
+  'gibber',
+  'fern',
+]
+const [SPINIFEX, SALTBUSH, MULGA, GIBBER, FERN] = [4, 5, 6, 7, 8]
+const shade = (hex, k) => new T.Color(hex).multiplyScalar(k)
+
 export function undergrowth(scene, maps, atlas) {
   const rand = seedRandom(402)
   const seedling = winterLight(
@@ -110,6 +125,7 @@ export function undergrowth(scene, maps, atlas) {
   const saplingBark = winterLight(
     new T.MeshLambertMaterial({ color: 0x5e4a32 }),
   )
+  const stone = winterLight(new T.MeshLambertMaterial())
   const types = [
     [tussock(rand), tuft, 22],
     [fir(rand), seedling, 46],
@@ -119,15 +135,33 @@ export function undergrowth(scene, maps, atlas) {
       saplingBark,
       46,
     ],
+    [spinifex(rand), tuft, 56],
+    [saltbush(rand), tuft, 60],
+    [mulga(rand), tuft, 70],
+    [new T.IcosahedronGeometry(1, 0), stone, 32],
+    [fern(rand), tuft, 38],
   ]
   return (tile, chunks) => {
     const rand = seedRandom(tile.id ^ 402),
       objects = tile.objects
     const batches = new Map(),
       obj = new T.Object3D()
+    // Basins always lie wholly inside their own tile. Pad by the plant's
+    // reach so leaves do not hang over the water or into the cave mouth.
+    const { pond, cave } = tile
+    const open = (x, z, pad) =>
+      !(pond && Math.hypot(x - pond.x, z - pond.z) < pond.radius + pad) &&
+      !(cave && Math.hypot(x - cave.x, z - cave.z + 3) < 8 + pad)
+    function put(type, x, z, w, h, d, sink, tint, turn) {
+      if (!open(x, z, 0.12 + Math.min(1.2, w * 0.6))) return
+      if (!batches.has(type)) batches.set(type, { type, items: [] })
+      obj.position.set(x, height(x, z) - sink, z)
+      obj.rotation.set(0, turn * PI * 2, 0)
+      obj.scale.set(w, h, d)
+      obj.updateMatrix()
+      batches.get(type).items.push([obj.matrix.clone(), tint])
+    }
     function add(type, x, z, w, h, d, sink, tint) {
-      const key = type
-      if (!batches.has(key)) batches.set(key, { type, items: [] })
       const zone = regionAt(tile.seed, x, z)
       if (zone && type === 2) return
       if (zone >= 2 && type !== 0) return
@@ -135,11 +169,7 @@ export function undergrowth(scene, maps, atlas) {
         tint = new T.Color(type === 0 ? 0x77ca48 : 0x7db765).multiplyScalar(
           tint * 1.5,
         )
-      obj.position.set(x, height(x, z) - sink, z)
-      obj.rotation.set(0, rand() * PI * 2, 0)
-      obj.scale.set(w, h, d)
-      obj.updateMatrix()
-      batches.get(key).items.push([obj.matrix.clone(), tint])
+      put(type, x, z, w, h, d, sink, tint, rand())
     }
     function clump(x, z, size) {
       const wide = size * (0.82 + rand() * 0.36)
@@ -199,6 +229,145 @@ export function undergrowth(scene, maps, atlas) {
           dry(x, -Math.abs(x) * (0.8 + rand() * 1.48), 0.13 + rand() * 0.54)
         }
     }
+    // Region plants use their own stream, leaving the authored winter woods
+    // exactly where they were.
+    const wild = seedRandom(tile.id ^ 7741)
+    const blocked = (x, z) =>
+      objects.some((o) => Math.hypot(x - o.x, z - o.z) < o.r + 0.25)
+    function plant(type, x, z, size, ratio, tint) {
+      const w = size * (0.88 + wild() * 0.24)
+      put(type, x, z, w, size * ratio, w, 0.04, tint, wild())
+    }
+    function gibber(x, z, size) {
+      const k = 0.75 + wild() * 0.6
+      put(
+        GIBBER,
+        x,
+        z,
+        size,
+        size * (0.45 + wild() * 0.3),
+        size * (0.65 + wild() * 0.5),
+        size * 0.12,
+        shade(wild() < 0.2 ? 0xd58a55 : 0x9c3f22, k),
+        wild(),
+      )
+    }
+    function outback(x, z, lush) {
+      const pick = wild()
+      if (pick < 0.64) {
+        // Hummocks spread into loose colonies with bare red sand between.
+        plant(
+          SPINIFEX,
+          x,
+          z,
+          0.42 + wild() * 0.62,
+          0.72,
+          shade(0xffffff, 0.75 + wild() * 0.4),
+        )
+        if (wild() < lush)
+          plant(
+            SPINIFEX,
+            x + 0.5 + wild(),
+            z + wild() - 0.5,
+            0.28 + wild() * 0.36,
+            0.74,
+            shade(0xfff0c8, 0.8 + wild() * 0.35),
+          )
+      } else if (pick < 0.84)
+        plant(
+          SALTBUSH,
+          x,
+          z,
+          0.55 + wild() * 0.6,
+          0.85,
+          shade(0xffffff, 0.78 + wild() * 0.36),
+        )
+      else
+        plant(
+          MULGA,
+          x,
+          z,
+          0.85 + wild() * 0.6,
+          0.94,
+          shade(0xffffff, 0.8 + wild() * 0.4),
+        )
+      for (let k = 0; k < 2; k++)
+        gibber(
+          x + (wild() - 0.5) * 3,
+          z + (wild() - 0.5) * 3,
+          0.035 + wild() ** 3 * 0.16,
+        )
+    }
+    for (let i = 0; i < 135; i++) {
+      const x = (tile.i + wild() - 0.5) * span,
+        z = (tile.j + wild() - 0.5) * span
+      const zone = regionAt(tile.seed, x, z)
+      if (!zone || blocked(x, z)) continue
+      const lush =
+        0.5 + 0.5 * sin(x * 0.13 + 1.7 * sin(z * 0.06)) * cos(z * 0.12)
+      if (zone === 3) {
+        if (wild() < 0.5 + lush * 0.5) outback(x, z, lush)
+      } else if (zone === 1) {
+        if (wild() < lush * 0.85)
+          plant(
+            FERN,
+            x,
+            z,
+            0.4 + wild() * 0.6,
+            0.95,
+            shade(0xffffff, 0.75 + wild() * 0.45),
+          )
+      } else if (wild() < lush * 0.3)
+        // Autumn heath reuses the bush under a russet tint.
+        plant(
+          SALTBUSH,
+          x,
+          z,
+          0.4 + wild() * 0.45,
+          0.8,
+          shade(wild() < 0.5 ? 0xff7a35 : 0xffb84a, 0.9 + wild() * 0.3),
+        )
+    }
+    // Scrub gathers in the shade and run-off around desert boulders.
+    for (const { x, z, r, zone } of objects)
+      if (zone === 3)
+        for (let k = 0; k < 5; k++) {
+          const a = wild() * PI * 2,
+            d = r + 0.3 + wild() * 0.8
+          const u = x + d * cos(a),
+            v = z + d * sin(a)
+          if (k > 1) gibber(u, v, 0.05 + wild() ** 2 * 0.2)
+          else if (!blocked(u, v))
+            plant(
+              k ? SALTBUSH : SPINIFEX,
+              u,
+              v,
+              0.4 + wild() * 0.4,
+              0.8,
+              shade(0xffffff, 0.75 + wild() * 0.35),
+            )
+        }
+    if (pond) {
+      // Reeds grow in stands, leaving open approaches to the water.
+      const zone = regionAt(tile.seed, pond.x, pond.z)
+      const phase = wild() * PI * 2
+      for (let k = 0; k < 64; k++) {
+        const a = wild() * PI * 2,
+          d = pond.radius + 0.65 + wild() * 1.5
+        if (sin(a * 3 + phase) < 0.1) continue
+        const x = pond.x + d * cos(a),
+          z = pond.z + d * sin(a)
+        if (!blocked(x, z))
+          plant(
+            0,
+            x,
+            z,
+            0.5 + wild() * 0.35,
+            1.25,
+            shade(zone ? 0x9fce5c : 0xc9c39a, 0.8 + wild() * 0.5),
+          )
+      }
+    }
     for (const { type, items } of batches.values()) {
       const [geo, mat, range] = types[type]
       const mesh = new T.InstancedMesh(geo, mat, items.length)
@@ -207,7 +376,8 @@ export function undergrowth(scene, maps, atlas) {
         mesh.setColorAt(i, t.isColor ? t : new T.Color(t, t, t))
       })
       mesh.receiveShadow = true
-      mesh.castShadow = type === 1
+      mesh.castShadow = type === 1 || (type >= SPINIFEX && type <= MULGA)
+      mesh.name = names[type]
       mesh.computeBoundingSphere()
       mesh.userData.range = range + mesh.boundingSphere.radius
       scene.add(mesh)

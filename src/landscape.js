@@ -1,13 +1,18 @@
+import { sceneryQueue, sceneryLimit } from './performance.js'
 import * as T from 'three'
 import { height, seedRandom } from './sim.js'
 import { cell, cellKey, climateAt, span, tileSeed } from './land.js'
 import { winterLight } from './atmosphere.js'
 const { sin, cos, PI } = Math
-const palette = [0xffffff, 0x86a253, 0xdfad59, 0xe49364].map(
+const palette = [0xffffff, 0x86a253, 0xdfad59, 0xcf5227].map(
   (c) => new T.Color(c),
 )
+// Iron-rich sand is broken by bleached clay pans and dark, burnt drifts.
+const clay = new T.Color(0xdd7a42),
+  burnt = new T.Color(0x9c3117)
+const mud = [0x66574a, 0x4f4a2c, 0x6b4a2a, 0x722d18].map((c) => new T.Color(c))
 function floorMesh(tile, material, nearby) {
-  const { i, j, seed } = tile
+  const { i, j, seed, pond, cave } = tile
   const ground = new T.PlaneGeometry(span, span, span, span).rotateX(-PI / 2)
   const { position: p, normal, uv } = ground.attributes
   const colors = new Float32Array(p.count * 3),
@@ -32,10 +37,24 @@ function floorMesh(tile, material, nearby) {
       const noise =
         sin(x * 0.72 + sin(z * 0.25)) * cos(z * 0.39) +
         0.52 * sin(x * 2.3 + z * 1.32)
+      const red = zone === 2 ? f : zone === 3 ? 1 - f : 0
+      if (red) {
+        const pan = sin(x * 0.083 + 2 * sin(z * 0.031)) * cos(z * 0.067)
+        c.lerp(clay, red * 0.6 * T.MathUtils.smoothstep(pan, 0.25, 0.8))
+        c.lerp(burnt, red * 0.55 * T.MathUtils.smoothstep(-pan, 0.2, 0.8))
+      }
       const strength = zone === 0 ? f : zone === 3 ? 1 - f : 1
       c.multiplyScalar(
         1 + strength * (0.22 * noise + 0.21 * sin(x * 0.19 + z * 0.22)),
       )
+    }
+    if (pond || cave) {
+      // Damp banks around water, trodden earth around a den.
+      const d = pond
+        ? Math.hypot(x - pond.x, z - pond.z) - pond.radius
+        : Math.hypot(x - cave.x, z - cave.z + 3) - 6
+      const earth = 1 - T.MathUtils.smoothstep(d, 0.3, 3)
+      if (earth) c.lerp(mud[f < 0.5 ? zone : (zone + 1) % 4], earth * 0.82)
     }
     c.toArray(colors, k * 3)
   }
@@ -81,8 +100,9 @@ export function filmTiles(objects) {
 export function landscape(scene, objects, ground, trees, brush) {
   const fixed = filmTiles(objects),
     loaded = new Map()
-  let previous
-  return (g, camera) => {
+  let previous,
+    queue = []
+  return (g, camera, range = 1) => {
     const tiles = g.tiles || fixed
     if (tiles !== previous) {
       for (const [tile, { floor, chunks }] of loaded)
@@ -95,21 +115,39 @@ export function landscape(scene, objects, ground, trees, brush) {
           }
           loaded.delete(tile)
         }
-      for (const tile of tiles.values())
-        if (!loaded.has(tile)) {
-          const floor = floorMesh(tile, ground, g.objects)
-          scene.add(floor)
-          const chunks = trees(tile)
-          brush(tile, chunks)
-          loaded.set(tile, { floor, chunks })
-        }
+      queue = g.wolf
+        ? sceneryQueue(tiles, loaded, g)
+        : [...tiles.values()].filter((t) => !loaded.has(t))
       previous = tiles
     }
+    // Collision data is available immediately. Build the visible core now,
+    // then stream one distant tile at a time in the direction of travel.
+    for (let n = 0; queue.length; n++) {
+      const tile = queue[0]
+      if (
+        n &&
+        g.tiles &&
+        g.wolf &&
+        Math.hypot(tile.i * span - g.wolf.x, tile.j * span - g.wolf.z) > 106
+      )
+        break
+      queue.shift()
+      const floor = floorMesh(tile, ground, g.objects)
+      scene.add(floor)
+      const chunks = trees(tile)
+      brush(tile, chunks)
+      loaded.set(tile, { floor, chunks })
+    }
+    const visibility = sceneryLimit(g.storm)
     for (const { chunks } of loaded.values())
       for (const mesh of chunks)
         mesh.visible =
           mesh.boundingSphere.center.distanceTo(camera.position) <
-          mesh.userData.range
+          mesh.boundingSphere.radius +
+            Math.min(
+              visibility,
+              (mesh.userData.range - mesh.boundingSphere.radius) * range,
+            )
   }
 }
 

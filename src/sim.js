@@ -1,3 +1,20 @@
+import { forage, forageHint, shoot } from './forage.js'
+import { crittersTick } from './critters.js'
+import { outlawTick, huntOutlaw } from './outlaw.js'
+import { boardingHint } from './boarding.js'
+import { thinkStep } from './performance.js'
+import { height } from './basins.js'
+import {
+  initFrontier,
+  populate,
+  travel,
+  aboardTick,
+  barter,
+  frontierHint,
+} from './frontier.js'
+import { encountersTick, throwRock } from './encounter-ai.js'
+import { recordGoals } from './expedition.js'
+import { protect, layTrap, trapTick } from './pressure.js'
 import { servePlayer } from './feeding.js'
 import { stream, migrate } from './land.js'
 import { gearFactor, wallet, tradeTick, shop } from './trade.js'
@@ -17,11 +34,7 @@ export function seedRandom(seed) {
   return () =>
     (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
 }
-export const height = (x, z) =>
-  1.3 * sin(0.078 * x) * cos(0.092 * z) +
-  0.68 * cos(z * 0.14 + x * 0.04) +
-  0.26 * sin(x * 0.21 + z * 0.23) +
-  0.08 * sin(0.64 * x) * cos(0.43 * z)
+export { height }
 const dist = (a, b) => hypot(a.x - b.x, a.z - b.z)
 export const direction = (a, b) => atan2(b.x - a.x, a.z - b.z)
 // The spoken scent warning and prey AI must agree at the edge of detection.
@@ -92,6 +105,8 @@ export class Hunt {
     this.brake = this.strike = this.hit = 0
     this.shots = []
     this.wolfTracks = []
+    initFrontier(this)
+    populate(this)
     initWilds(this)
     initPack(this)
     this.spawn(
@@ -120,6 +135,36 @@ export class Hunt {
     this.spawn('Bear', 57, 39, 2.1)
     this.spawn('Bear', -18, 73, 0.3)
   }
+  get attackPower() {
+    return (
+      (this.robot ? 3 : this.rage || this.hybrid ? 2 : 1) *
+      (this.fury ? 2 : 1) *
+      (this.trip ? 2 : 1)
+    )
+  }
+  get weaponDamage() {
+    return this.attackPower * (this.human && this.ammo && !this.aboard ? 2 : 1)
+  }
+  get defense() {
+    return Math.min(
+      75,
+      (this.robot ? 55 : this.hybrid ? 25 : 0) +
+        (this.rage ? 30 : 0) +
+        (this.armor ? 15 : 0) +
+        (this.wrap ? 5 : 0) +
+        this.wolves.filter((a) => a.guardian).length * 5,
+    )
+  }
+  woundWolf(a, seconds) {
+    protect(this, a)
+    const factor = a.guardian ? 0.5 : a.alien ? 0.65 : 1
+    a.wound = Math.max(a.wound || 0, seconds * factor)
+    if (a.pin) {
+      a.pin *= factor
+      a.safeStep = this.time + a.pin + 2
+    }
+    a.bite = 0
+  }
   spawn(kind, x, z, yaw, slot) {
     const hunter = kind === 'Hunter',
       hare = kind === 'Hare'
@@ -139,7 +184,14 @@ export class Hunt {
       bear: kind === 'Bear',
       flask: hunter && this.hunterSerial++ % 4 === this.flaskSlot,
       sip: 0,
-      hp: kind === 'Bear' ? 4 : hunter || kind === 'Stag' ? 2 : 1,
+      hp:
+        kind === 'Bear'
+          ? 4
+          : hunter
+            ? 2 + Math.floor(this.pressure / 4)
+            : kind === 'Stag'
+              ? 2
+              : 1,
       walk: 0,
       speed: 0,
       change: 3 + this.random() * 4,
@@ -206,6 +258,7 @@ export class Hunt {
       if (abs(a.x - o.x) > 3 || abs(a.z - o.z) > 3) continue
       const d = dist(a, o),
         r = o.r + (a.hare ? 0.14 : 0.3)
+      if (a === this.wolf && o.rock && this.jumpHeight > o.h) continue
       if (d < r) {
         const t = direction(o, a)
         a.x = o.x + sin(t) * r
@@ -271,7 +324,8 @@ export class Hunt {
     const p = this.wolf
     let score = Infinity,
       turn = 0
-    for (const a of this.actors) {
+    for (const a of [...this.actors, ...this.strangers]) {
+      if (a.dealer || (a.stranger && a.dead)) continue
       if (a.eaten || a.dead || a.lift > 1) continue
       const d = dist(a, p)
       if (d > 19) continue
@@ -291,7 +345,8 @@ export class Hunt {
     const p = this.wolf
     let best,
       score = Infinity
-    for (const a of this.actors) {
+    for (const a of [...this.actors, ...this.strangers]) {
+      if (a.dealer || (a.stranger && a.dead)) continue
       if (
         a.eaten ||
         a.lift > 1 ||
@@ -312,7 +367,7 @@ export class Hunt {
     return best
   }
   attack() {
-    if (this.shopping || this.courtship) return
+    if (this.shopping || this.courtship || this.aboard) return
     if (
       this.cooldown > 0 ||
       this.end ||
@@ -324,13 +379,14 @@ export class Hunt {
     const p = this.wolf
     const a = this.target()
     if (a?.dead) return
+    if (this.human) return this.ammo ? shoot(this) : throwRock(this)
     this.cooldown = 0.4
     this.bite = 0.35
     this.strike = 0.23
     this.events.push('bite')
     if (a) return this.connect(a)
     // Each substep tests the bite volume, including both ends of the leap.
-    if (this.sprint && p.energy >= 4) {
+    if (!this.pinned && this.sprint && p.energy >= 4) {
       p.energy -= 4
       for (let i = 0; i < 6; i++) {
         this.move(p, sin(p.yaw) * 0.2, -cos(p.yaw) * 0.2)
@@ -339,7 +395,8 @@ export class Hunt {
       }
     }
   }
-  connect(a) {
+  connect(a, ranged = false) {
+    if (a.dead || a.dealer || a.eaten) return
     this.strike = 0
     this.hit = 0.21
     this.contact = a
@@ -353,19 +410,22 @@ export class Hunt {
       Math.abs(angle(direction(a, this.wolf) - a.yaw)) > 1.55
     )
       a.hp = 1
-    if (this.fury) a.hp = Math.max(1, a.hp - 1)
+    a.hp = Math.max(0, a.hp - this.attackPower)
     a.impact = {
       angle: direction(this.wolf, a),
       force: (this.fury ? 1.65 : 1) + Math.min(0.4, this.speed * 0.036),
       time: this.time,
     }
     a.sip = 0
-    this.brake = a.hp === 1 ? 0.88 : 0.75
-    this.gripping = !a.hunter && a.hp === 1
-    this.vx = this.vz = 0
+    if (ranged) this.hit = 0
+    else {
+      this.brake = !a.hp ? 0.88 : 0.75
+      this.gripping = !a.hunter && !a.stranger && !a.hp
+      this.vx = this.vz = 0
+    }
     a.alert = a.search = a.speed = 0
     if (this.danger === a) this.danger = null
-    if (--a.hp <= 0) {
+    if (!a.hp) {
       a.dead = true
       a.downAt = this.time
       a.fall = 0
@@ -376,7 +436,9 @@ export class Hunt {
         a.sled = false
         wanted(this)
       }
-      this.say(a.hunter ? 'Hunter down' : 'Prey down')
+      this.say(
+        a.stranger ? a.kind + ' down' : a.hunter ? 'Hunter down' : 'Prey down',
+      )
     } else {
       if (a.bear) {
         a.angry = 10
@@ -385,7 +447,13 @@ export class Hunt {
       }
       a.stun = 1.3
       a.panic = 6
-      this.say('Hold bite to finish')
+      this.say(
+        ranged
+          ? this.recoil
+            ? 'Fire again to finish'
+            : 'Throw again to finish'
+          : 'Hold bite to finish',
+      )
     }
   }
   separate(a) {
@@ -487,7 +555,7 @@ export class Hunt {
   }
   gunshot(damage) {
     if (this.human || this.hidden || this.end || this.fury) return
-    damage *= gearFactor(this, 'bullet')
+    damage *= gearFactor(this, 'bullet') * (1 - this.defense / 100)
     this.hurt = 0.65
     this.feed = 0
     this.wolf.hp = max(0, this.wolf.hp - damage)
@@ -523,8 +591,7 @@ export class Hunt {
       targetHeight: companion ? wolfSize(this, target) * 0.62 : 0.62,
     })
     if (hit && companion) {
-      target.wound = 5
-      target.bite = 0
+      this.woundWolf(target, 5)
     } else if (hit) this.gunshot(burst ? 17 : 34)
     this.say(
       companion
@@ -571,6 +638,7 @@ export class Hunt {
   }
   tick(dt, input) {
     if (this.end || this.shopping) return
+    if (this.aboard) return aboardTick(this, dt, input)
     if (this.courtship) {
       courtshipTick(this, dt, input)
       return
@@ -587,8 +655,10 @@ export class Hunt {
         this.migrateAt = this.time + 2
       }
     }
+    travel(this, dt, input)
     tickWilds(this, dt, input)
-    if (this.end) return
+    if (this.end || this.aboard) return
+    forage(this, dt, input)
     if (this.hidden) input = { x: 0, z: 0, scent: input.scent }
     this.backwards = input.z < 0
     this.limp = max(0, this.limp - dt)
@@ -677,7 +747,9 @@ export class Hunt {
     const speed =
       (this.stalk ? 2.1 : this.sprint ? 11.25 : 4.92) *
       (this.boost ? 1.18 : 1) *
-      (this.human ? 0.9 : 1) *
+      (this.pinned ? 0 : this.wet ? 0.65 : 1) *
+      (this.trip ? 1.3 : 1) *
+      (this.hybrid ? 1.23 : this.human ? 0.9 : this.rage ? 1.14 : 1) *
       (this.limp ? (p.hp < 40 ? 0.72 : 0.84) + 0.11 * sin(this.steps * 2) : 1)
 
     this.speed = (speed * hypot(x, z)) / n
@@ -708,7 +780,7 @@ export class Hunt {
       (((x * sin(p.yaw) - z * cos(p.yaw)) * speed) / n - this.vz) * ease
     // Finish a successful lunge just outside the body, without teleporting
     // through it. Lateral movement or backing up always releases the bite.
-    if (this.hit > 0 && z >= 0 && abs(x) < 0.2) {
+    if (!this.pinned && this.hit > 0 && z >= 0 && abs(x) < 0.2) {
       const a = this.contact,
         d = dist(p, a),
         reach = a.hare ? 1.06 : a.hunter ? 1.15 : 1.46
@@ -717,12 +789,14 @@ export class Hunt {
         this.move(p, (a.x - p.x) * f, (a.z - p.z) * f)
       }
     }
+    if (this.pinned) this.vx = this.vz = 0
     this.move(p, this.vx * dt, this.vz * dt)
     // A tap has a short active window. A held bite waits for contact and
     // repeats only on a live target, without spending stamina on empty air.
     if (!this.hidden && (this.strike || (input.feed && !this.cooldown))) {
       const a = this.target(false)
-      if (a) {
+      if (this.human) this.attack()
+      else if (a) {
         if (this.strike) this.connect(a)
         else this.attack()
       }
@@ -748,8 +822,19 @@ export class Hunt {
       })
     }
     this.danger = null
-    for (const a of this.actors) {
+    outlawTick(this, dt)
+    const frameStep = dt
+    for (const [slot, a] of this.actors.entries()) {
       if (a.eaten) continue
+      const dt = a.dead
+        ? frameStep
+        : thinkStep(
+            a,
+            a.hunter && this.outlaw ? 0 : dist(a, p),
+            frameStep,
+            slot,
+          )
+      if (!dt) continue
       if (a.dead) {
         a.fall = min(1, a.fall + dt * 3)
         continue
@@ -782,83 +867,94 @@ export class Hunt {
       if (a.bear) {
         ;[heading, speed] = predator(this, a, d, to, dt)
       } else if (a.hunter) {
-        a.automatic = this.stars >= 3
-        a.reload = max(0, a.reload - dt)
-        const range =
-          (this.stalk ? 11 : this.sprint ? 32 : 24) *
-          (1 - this.storm * 0.4 - this.night * 0.12) *
-          gearFactor(this, 'detection')
-        const seesPlayer =
-          !this.human &&
-          !this.hidden &&
-          d < range &&
-          (facing || d < 7 || (a.alert > 0 && a.aimAt === p)) &&
-          this.clear(p, a)
-        const target = hunterTarget(this, a, seesPlayer, d, range)
-        if (a.rounds && (!a.automatic || !target || a.aimAt !== target)) {
-          a.rounds = a.alert = 0
-          a.reload = 2.7
-        }
-        if (target) {
-          if (a.aimAt && a.aimAt !== target) a.alert = 0
-          a.aimAt = target
-          const rangeToTarget = dist(a, target)
-          heading = direction(a, target)
-          speed = rangeToTarget > 17 ? 1.65 : 0
-          a.alert = a.rounds ? 1 : a.reload ? 0 : min(1, a.alert + dt * 0.45)
-          a.last = { x: target.x, z: target.z }
-          a.search = 8
-          if (!a.reload && a.alert >= 1) this.fire(a, rangeToTarget, target)
-          if (!this.danger || a.alert > this.danger.alert) this.danger = a
+        const pursuit = huntOutlaw(this, a, dt)
+        if (pursuit) {
+          ;[heading, speed] = pursuit
         } else {
-          a.alert = max(0, a.alert - dt * 1.2)
-          if (
-            !this.hidden &&
+          layTrap(this, a)
+          a.automatic = this.stars >= 3
+          a.reload = max(0, a.reload - dt)
+          const range =
+            (this.stalk ? 11 : this.sprint ? 32 : 24) *
+            (1 - this.storm * 0.4 - this.night * 0.12) *
+            gearFactor(this, 'detection')
+          const seesPlayer =
             !this.human &&
-            ((this.sprint && d < 39) || (this.feed && d < 43))
-          )
-            this.investigate(a, p)
-          else if (!this.human && !this.hidden && a.search < 4) {
-            const track =
-              this.blood.findLast(
-                (t) => t.time > (a.readTrack ?? -1) && dist(a, t) < 14,
-              ) ||
-              this.wolfTracks.findLast(
-                (t) => t.time > (a.readTrack ?? -1) && dist(a, t) < 7,
-              )
-            if (track) {
-              a.readTrack = track.time
-              this.investigate(a, track)
-            }
+            !this.hidden &&
+            d < range &&
+            (facing || d < 7 || (a.alert > 0 && a.aimAt === p)) &&
+            this.clear(p, a)
+          const target = hunterTarget(this, a, seesPlayer, d, range)
+          if (a.rounds && (!a.automatic || !target || a.aimAt !== target)) {
+            a.rounds = a.alert = 0
+            a.reload = 2.7
           }
-          if (a.search > 0) {
-            a.search -= dt
-            heading = direction(a, a.last)
-            speed = dist(a, a.last) > 2 ? 2.4 : 0
+          if (target) {
+            if (a.aimAt && a.aimAt !== target) a.alert = 0
+            a.aimAt = target
+            protect(this, target)
+            const rangeToTarget = dist(a, target)
+            heading = direction(a, target)
+            speed = rangeToTarget > 17 ? 1.65 : 0
+            a.alert = a.rounds
+              ? 1
+              : a.reload
+                ? 0
+                : min(1, a.alert + dt * (0.45 + 0.035 * this.pressure))
+            a.last = { x: target.x, z: target.z }
+            a.search = 8
+            if (!a.reload && a.alert >= 1) this.fire(a, rangeToTarget, target)
+            if (!this.danger || a.alert > this.danger.alert) this.danger = a
           } else {
-            if (!a.patrol || dist(a, a.patrol) < 3) {
-              const bearing = this.random() * PI * 2,
-                range = this.random() * 106
-              a.patrol = {
-                x: a.x + sin(bearing) * range,
-                z: a.z + cos(bearing) * range,
+            a.alert = max(0, a.alert - dt * 1.2)
+            if (
+              !this.hidden &&
+              !this.human &&
+              ((this.sprint && d < 39) || (this.feed && d < 43))
+            )
+              this.investigate(a, p)
+            else if (!this.human && !this.hidden && a.search < 4) {
+              const track =
+                this.blood.findLast(
+                  (t) => t.time > (a.readTrack ?? -1) && dist(a, t) < 14,
+                ) ||
+                this.wolfTracks.findLast(
+                  (t) => t.time > (a.readTrack ?? -1) && dist(a, t) < 7,
+                )
+              if (track) {
+                a.readTrack = track.time
+                this.investigate(a, track)
               }
             }
-            heading = direction(a, a.patrol)
-            speed = 1.24
+            if (a.search > 0) {
+              a.search -= dt
+              heading = direction(a, a.last)
+              speed = dist(a, a.last) > 2 ? 2.4 : 0
+            } else {
+              if (!a.patrol || dist(a, a.patrol) < 3) {
+                const bearing = this.random() * PI * 2,
+                  range = this.random() * 106
+                a.patrol = {
+                  x: a.x + sin(bearing) * range,
+                  z: a.z + cos(bearing) * range,
+                }
+              }
+              heading = direction(a, a.patrol)
+              speed = 1.24
+            }
           }
-        }
-        // Bottle carriers take a drink while on patrol and put it away on alert.
-        const phase = (this.time + 1.2) % 12
-        a.sip =
-          a.flask && !a.sled && !a.alert && !a.search && !a.reload
-            ? clamp(Math.min(phase, 3.5 - phase) * 1.6, 0, 1)
-            : 0
-        if (a.sip) speed *= 1 - a.sip
-        if (a.sled) {
-          if (d < 8) {
-            a.sled = false
-          } else if (speed) speed = 10
+          // Bottle carriers take a drink while on patrol and put it away on alert.
+          const phase = (this.time + 1.2) % 12
+          a.sip =
+            a.flask && !a.sled && !a.alert && !a.search && !a.reload
+              ? clamp(Math.min(phase, 3.5 - phase) * 1.6, 0, 1)
+              : 0
+          if (a.sip) speed *= 1 - a.sip
+          if (a.sled) {
+            if (d < 8) {
+              a.sled = false
+            } else if (speed) speed = 10
+          }
         }
       } else {
         const range = this.stalk ? 4.5 : this.sprint ? 16 : 9
@@ -918,7 +1014,15 @@ export class Hunt {
         }
       }
     }
-    if (dt > 0 && !this.end) packTick(this, dt, input)
+    if (dt > 0 && !this.end) {
+      trapTick(this, dt, input)
+      encountersTick(this, dt)
+      if (!this.end) crittersTick(this, dt)
+      if (this.end) return
+      packTick(this, dt, input)
+      barter(this, input)
+      recordGoals(this)
+    }
     while (this.tracks.length > 360 || this.time - this.tracks[0]?.time > 28)
       this.tracks.shift()
     if (p.hp <= 0) this.end ||= 'Taken down'
@@ -928,7 +1032,10 @@ export class Hunt {
   }
   hint(touch = false) {
     if (this.courtship) return this.courtship.caption
+    if (this.aboard) return boardingHint(this, touch)
     if (this.hidden) return 'Sheltered  ·  Move to emerge'
+    const extra = frontierHint(this, touch) || forageHint(this, touch)
+    if (extra && !this.feedback) return extra
     if (this.dig) return 'Digging  ·  ' + Math.floor(this.dig * 100) + '%'
     if (
       this.mate &&
@@ -958,6 +1065,7 @@ export class Hunt {
       this.brake > 0 &&
       this.contact?.dead &&
       !this.contact.hunter &&
+      !this.contact.stranger &&
       !this.feed
     )
       return 'Prey down  ·  Hold to feed'
@@ -967,6 +1075,11 @@ export class Hunt {
       return this.speed > 0.1
         ? 'Stop to feed'
         : 'Hold bite to feed  ·  ' + a.kind
+    if (this.human && !this.feedback)
+      return (
+        (this.ammo ? 'Fire rifle  ·  ' : 'Throw rock  ·  ') +
+        (touch ? 'Paw' : 'Click / Z')
+      )
     if (a?.bear)
       return !a.angry &&
         this.stalk &&

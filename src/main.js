@@ -1,3 +1,4 @@
+import { milestones } from './expedition.js'
 import { wallet, walletKey } from './trade.js'
 import { openStore, display } from './store.js'
 import './style.css'
@@ -8,6 +9,43 @@ import { Hunt, clamp } from './sim.js'
 import { createWorld } from './world.js'
 import { footfall, sound, volume, quiet, pulse } from './sound.js'
 import { createBlind } from './blind.js'
+
+const honors = new Set()
+const journalKey = 'frostpine.honors'
+try {
+  for (const id of JSON.parse(localStorage.getItem(journalKey)) ?? [])
+    honors.add(id)
+} catch {}
+function updateHonors(game) {
+  for (const id of game.completed) honors.add(id)
+  try {
+    localStorage.setItem(journalKey, JSON.stringify([...honors]))
+  } catch {}
+}
+function journal() {
+  const entries = milestones.map(([id, title, target, score]) => {
+    const status = game.completed.includes(id)
+      ? 'Earned'
+      : Math.min(score(game), target) + ' / ' + target
+    return (
+      '<div class="row"><span>' +
+      (honors.has(id) ? '★ ' : '') +
+      title +
+      '</span><kbd>' +
+      status +
+      '</kbd></div>'
+    )
+  })
+  return (
+    '<details id="milestones"><summary>Achievements · ' +
+    game.completed.length +
+    ' / ' +
+    milestones.length +
+    '</summary><p>Progress resets each hunt. Stars mark all-time achievements.</p>' +
+    entries.join('') +
+    '</details>'
+  )
+}
 
 let account = wallet()
 try {
@@ -23,6 +61,7 @@ function leaveShop() {
   play(false)
 }
 const settings = {
+  quality: 'high',
   volume: 60,
   sensitivity: 50,
   bob: true,
@@ -158,7 +197,6 @@ async function load(button) {
     )
     const ridge = createWorld($('forest'))
     await Promise.all([ridge.ready, modelsReady])
-    ridge.render(new Hunt(ridge.objects, Math.random, account), 0, settings)
     world = ridge
     return true
   } catch (e) {
@@ -184,7 +222,7 @@ function unavailable(e) {
 async function tell(next, button) {
   if (state !== 'title' || !(await load(button))) return
   try {
-    intro ||= createIntro(world, blind.caption)
+    intro ||= createIntro(world, blind.caption, settings)
     afterIntro = next
     game = null
     screen('intro')
@@ -244,7 +282,8 @@ function guide() {
     ? [
         ['Move / look', 'Stick / drag'],
         ['Sprint / stalk', 'Bolt / eye'],
-        ['Scent / bite', 'Wind / paw'],
+        ['Scent / bite or throw', 'Wind / paw'],
+        ['Jump / trade or disarm', 'Jump / Use'],
         ['Mark anywhere', 'Hold drop'],
         ['Wolf vision / camera', 'Heat / View'],
         ['Dig / howl', 'Hold Dig / Howl'],
@@ -256,7 +295,9 @@ function guide() {
         ['Move / look', 'W A S D / Mouse'],
         ['Sprint / stalk', 'Shift / C'],
         ['Scent vision', 'Hold Q'],
-        ['Bite / feed', 'Click or Space'],
+        ['Attack / feed / shoot', 'Click or Z'],
+        ['Jump', 'Space'],
+        ['Trade / disarm', 'E / Hold E'],
         ['Mark anywhere', 'Hold M'],
         ['Switch view / orbit', 'V / look while still'],
         ['Zoom in third person', 'Scroll'],
@@ -270,7 +311,7 @@ function guide() {
   dialog(
     'guide',
     'How to play',
-    '<p>Beat your survival time. Stalk into the wind, then sprint and hold bite. Keep holding for three seconds to feed and heal. Ambush a bear from behind while stalking or face its claws.</p><p>The minimap grows with your territory. Hold scent vision for a map that grows as you explore. Each hunt generates a new wilderness beyond the glade. Purple diamonds mark lone wolves. Approach in wolf form and mate to start a family. Pups mark territory. The whole pack hunts, defends you and shares kills. Large packs need more prey. Pause to check each wolf’s food before anyone starves. Gold leads to prey, red warns of danger and blue shows your territory. Mark ground or a fallen hunter to expand it. Your land slows hunger and restores stamina faster. Howl for 14 seconds of faster running. Thermal vision slows time.</p><p>Walk over a fallen hunter to collect a bone, including on pack kills. Find the wolf shop northeast of the clearing (S on your map) to try on and buy hats and outfits. Each item grants a bonus in wolf form. Keep your gear between hunts and spend your bones before the round ends. Eat at the grill northwest of the clearing. Bleeding draws snow sharks. A fresh hunter takedown distracts them for 12 seconds. Eat to heal before they return. One in four hunters carries whiskey. Walk over a bottle for 15 seconds of invincibility and double damage. A second bottle within 45 seconds doubles your vision around hunters’ legs. Stars rise at 1, 4, 8, 14 and 21 points. After the first star, pack kills count half. Hide to lower your pursuit level. Three stars bring automatic rifles. Five bring helicopters and snowmobiles.</p><p>Dig while still to hide and warm up. Move to emerge. Use trees to escape UFOs and helicopters. A full moon turns you human until dawn. Hunters leave you alone in human form but can still target the pack.</p>' +
+    '<p>Beat your survival time. Stalk into the wind, then sprint and hold bite. Keep holding for three seconds to feed and heal. Ambush a bear from behind while stalking or face its claws.</p><p>The minimap grows with your territory. Hold scent vision for a map that grows as you explore. Each hunt generates a new wilderness beyond the glade. Purple diamonds mark lone wolves. Approach in wolf form and mate to start a family. Pups mark territory. The whole pack hunts, defends you and shares kills. Large packs need more prey. Pause to check each wolf’s food before anyone starves. Gold leads to prey, red warns of danger and blue shows your territory. Mark ground or a fallen hunter to expand it. Your land slows hunger and restores stamina faster. Howl for 14 seconds of faster running. Thermal vision slows time.</p><p>Walk over a fallen hunter to collect a bone, including on pack kills. Find the wolf shop northeast of the clearing (S on your map) to try on and buy hats and outfits. Each item grants a bonus in wolf form. Keep your gear between hunts and spend your bones before the round ends. Eat at the grill northwest of the clearing. Bleeding draws snow sharks. A fresh hunter takedown distracts them for 12 seconds. Eat to heal before they return. One in four hunters carries whiskey. Walk over a bottle for 15 seconds of invincibility and double damage. A second bottle within 45 seconds doubles your vision around hunters’ legs. Stars rise at 1, 4, 8, 14 and 21 points. After the first star, pack kills count half. Hide to lower your pursuit level. Three stars bring automatic rifles. Five bring helicopters and snowmobiles.</p><p>Dig while still to hide and warm up. Move to emerge. The first night’s UFO always takes you aboard, even under cover. Trees block later UFOs and helicopters. A full moon turns you human until dawn. Hunters leave you alone in human form but can still target the pack. A rabid bite changes you for 45 seconds. As a human, walk over a fallen hunter for five rifle rounds. Attack to shoot, then throw stones when empty. Eat a glowing mushroom with Use for 24 seconds of double damage, full stamina and faster movement.</p><p>Abducted? Break loose, dodge the red beams and attack all four aliens to teleport home. You return as a hybrid of your current form for 75 seconds. Mate as an alien wolf to raise hybrid pups.</p><p>Dodge dives and swarms when a warning ring forms. Keep pups close to fend off honey badgers before they steal a meal or kill a cub. In the Outback, a kangaroo can draw hunters away from you with its own wanted stars.</p><p>Watch the blue ponds. Alligators strike after a short warning. Jump to avoid jaws, traps and returning boomerangs. Pink triangles mark hostile creatures. Enter a cave (C) past its guard to collect a green robot core (R). The Yeti and Bigfoot ($) sell defenses for one hunt.</p><p>Every six pups become one guardian with a double bite and a defense bonus. Protecting threatened pups triggers a burst of strength. Longer hunts and stronger families raise pressure. Veteran hunters resist repeated pack bites. Two stars bring dogs, three bring traps. Scent reveals traps as crosses. Hold use for a second to disarm one from a safe distance.</p>' +
       controls
         .map(([a, b]) => '<div class="row">' + a + '<kbd>' + b + '</kbd></div>')
         .join(''),
@@ -281,7 +322,8 @@ function options() {
   dialog(
     'settings',
     'Settings',
-    '<label>Sound volume<input id="volume" type="range" value="' +
+    '<label>Graphics<select id="quality"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High · Adaptive</option><option value="ultra">Ultra</option></select></label>' +
+      '<label>Sound volume<input id="volume" type="range" value="' +
       settings.volume +
       '"></label><label>Look sensitivity<input type="range" min="5" id="sensitivity" value="' +
       settings.sensitivity +
@@ -294,6 +336,11 @@ function options() {
       '></label>',
     [['Done', back]],
   )
+  $('quality').value = settings.quality
+  $('quality').onchange = () => {
+    settings.quality = $('quality').value
+    save()
+  }
   for (const k of ['volume', 'sensitivity', 'bob', 'assist', 'third'])
     $(k).oninput = (e) => {
       settings[k] =
@@ -346,7 +393,7 @@ function pause() {
         .join('') +
       '</div>'
     : ''
-  dialog('pause', 'Paused', results() + roster, [
+  dialog('pause', 'Paused', results() + journal() + roster, [
     ['Resume', () => play(false)],
     ['How to play', guide],
     ['Settings', options],
@@ -355,7 +402,7 @@ function pause() {
 }
 function end() {
   remember()
-  dialog('end', game.end, results(), [
+  dialog('end', game.end, results() + journal(), [
     ['Hunt again', () => play(true)],
     ['Main menu', home],
   ])
@@ -421,6 +468,8 @@ window.addEventListener('keydown', (e) => {
       'ArrowDown',
       'ArrowUp',
       'Space',
+      'KeyZ',
+      'Enter',
       'ShiftLeft',
       'ShiftRight',
     ].includes(e.code)
@@ -430,7 +479,7 @@ window.addEventListener('keydown', (e) => {
   keys.add(e.code)
   taps.add(e.code)
   if (e.code === 'KeyV') view()
-  if (e.code === 'Space') game.attack()
+  if (e.code === 'KeyZ') game.attack()
   if (e.code === 'KeyQ') sound('scent')
 })
 window.addEventListener('keyup', (e) => {
@@ -438,7 +487,7 @@ window.addEventListener('keyup', (e) => {
   blind.release(e)
 })
 function look(dx, dy) {
-  if (game.courtship) return
+  if (game.courtship || (game.aboard && game.aboard.phase !== 'fight')) return
   const f = settings.sensitivity * 0.000042
   game.wolf.yaw += dx * f
   game.wolf.pitch = clamp(game.wolf.pitch - dy * f, -1.23, 1.28)
@@ -456,12 +505,23 @@ $('forest').addEventListener(
   },
   { passive: false },
 )
+window.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (state === 'play' && game.aboard?.phase === 'scan') {
+      e.stopPropagation()
+      taps.add('Enter')
+    }
+  },
+  true,
+)
 $('forest').onpointerdown = (e) => {
   if (state !== 'play' || blind.on) return
   if (e.pointerType === 'mouse') {
     if (!document.pointerLockElement && world.canvas.requestPointerLock) lock()
     else if (e.button === 0) {
       keys.add('Mouse')
+      if (game.aboard) taps.add('Mouse')
       game.attack()
     }
   }
@@ -514,13 +574,22 @@ document.querySelectorAll('#touch button').forEach(
       const code = b.dataset.code
       if (code === 'KeyV') return view()
       if (
-        ['Space', 'KeyM', 'KeyB', 'KeyH', 'KeyE', 'KeyG', 'KeyR'].includes(code)
+        [
+          'Space',
+          'KeyZ',
+          'KeyM',
+          'KeyB',
+          'KeyH',
+          'KeyE',
+          'KeyG',
+          'KeyR',
+        ].includes(code)
       ) {
         b.setPointerCapture(e.pointerId)
         keys.add(code)
         taps.add(code)
         b.onlostpointercapture = () => keys.delete(code)
-        if (code === 'Space') game.attack()
+        if (code === 'KeyZ') game.attack()
         return
       }
       if (keys.has(code)) keys.delete(code)
@@ -556,7 +625,9 @@ function frame(now) {
       use: key('KeyE'),
       bond: key('KeyG'),
       shop: key('KeyR'),
-      feed: key('Space') || key('Mouse'),
+      jump: key('Space'),
+      skip: taps.has('Enter'),
+      feed: key('KeyZ') || key('Mouse'),
       x: stickX + key('KeyD') - key('KeyA'),
       z: stickZ + key('KeyW') - key('KeyS'),
       run: key('ShiftLeft') || key('ShiftRight'),
@@ -573,7 +644,10 @@ function frame(now) {
     if (dt > 0) taps.clear()
     footfall(game)
     pulse(game, dt * (game.vision ? 0.35 : 1))
-    if (game.events.includes('bone')) saveGear()
+    if (game.events.includes('bone') || game.events.includes('trade'))
+      saveGear()
+    if (game.events.includes('achievement')) updateHonors(game)
+    $('interact').hidden = !(game.dealer || game.nearTrap || game.nearMushroom)
     game.events.splice(0).forEach(sound)
     world.render(game, dt, settings)
     hud(game, world, coarse, previousBest)

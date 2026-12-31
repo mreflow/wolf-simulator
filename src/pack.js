@@ -60,7 +60,12 @@ function family(g, a) {
     const pup = {
       ...at(a, a.yaw + PI + side * 0.86, 0.93),
       yaw: a.yaw,
-      name: a.name + '’s pup ' + (side < 0 ? '1' : '2'),
+      alien: !!g.hybrid,
+      name:
+        (g.hybrid ? 'Alien · ' : '') +
+        a.name +
+        '’s pup ' +
+        (side < 0 ? '1' : '2'),
       food: 76,
       pup: true,
       joined: g.time,
@@ -151,7 +156,9 @@ export function courtshipTick(g, dt, input) {
     stepTo(g, a, at(w, yaw - (side * PI) / 2, 0.82), dt)
     a.speed = 0
     c.pups = family(g, a)
-    c.caption = 'Weeks later  ·  Two pups join the pack'
+    c.caption = g.hybrid
+      ? 'Weeks later  ·  Two alien pups join the pack'
+      : 'Weeks later  ·  Two pups join the pack'
   }
   c.fade = 1 - smooth((t - familyAt - 0.2) / 0.5)
   for (const [i, pup] of c.pups.entries()) {
@@ -167,7 +174,32 @@ export function courtshipTick(g, dt, input) {
   }
   if (t >= courtshipLength) {
     g.courtship = null
-    g.say(a.name + ' joined  ·  Two pups born')
+    g.say(
+      a.name +
+        (g.hybrid
+          ? ' joined  ·  Two alien pups born'
+          : ' joined  ·  Two pups born'),
+    )
+    const pups = g.wolves.filter((w) => w.member && w.pup)
+    if (pups.length >= 6) {
+      const [leader, ...rest] = pups.slice(0, 6)
+      const alien = [leader, ...rest].some((a) => a.alien)
+      Object.assign(leader, {
+        alien,
+        pup: false,
+        guardian: true,
+        name: (alien ? 'Alien guardian ' : 'Guardian ') + ++g.guardians,
+        food: [leader, ...rest].reduce((sum, w) => sum + w.food, 0) / 6,
+        mark: 0,
+        site: null,
+        patrol: 0,
+      })
+      g.wolves = g.wolves.filter((w) => !rest.includes(w))
+      g.packCount = 0
+      for (const w of g.wolves) if (w.member) w.slot = g.packCount++
+      g.events.push('guardian')
+      g.say('Six pups became a guardian  ·  +5% defense')
+    }
   }
 }
 
@@ -219,10 +251,20 @@ export function hunterTarget(g, hunter, seesPlayer, d, range) {
 
 function threats(g) {
   if (!g.packCount || g.hidden) return []
-  return g.actors.filter((a) => {
+  return [...g.actors, ...g.strangers].filter((a) => {
     if (a.eaten || a.dead || a.lift) return false
     const gap = distance(g.wolf, a)
-    if (a.hunter && gap < 52 && (a.alert > 0.1 || g.time - a.firedAt < 8))
+    if (a.stranger)
+      return (
+        !a.dealer &&
+        gap < (a.kind === 'Hound' ? 30 : a.kind === 'Alligator' ? 5 : 13)
+      )
+    if (
+      a.hunter &&
+      !a.pursuit &&
+      gap < 52 &&
+      (a.alert > 0.1 || g.time - a.firedAt < 8)
+    )
       return true
     return gap < 19 && ((a.bear && a.angry) || g.time - a.impact?.time < 4)
   })
@@ -234,6 +276,7 @@ function intercept(wolf, dangers, assigned) {
   for (const a of dangers) {
     if (a.dead) continue
     const guards = assigned.get(a) || 0
+    if (guards >= 2) continue
     // Cover simultaneous shooters before piling onto the same target.
     const cost =
       distance(a, wolf) +
@@ -253,10 +296,19 @@ function help(g, a, target) {
   a.bite = 0.35
   a.cool = a.pup && g.time - a.born < 60 ? 1.8 : 1.26
   target.impact = { time: g.time, angle: direction(a, target), force: 0.95 }
-  target.alert = target.sip = 0
-  target.stun = 0.43
+  if (target.hunter && (g.stars >= 3 || g.pressure >= 5)) {
+    if (!(target.poiseUntil > g.time)) {
+      target.alert = Math.max(0, target.alert - 0.35)
+      target.stun = 0.18
+      target.poiseUntil = g.time + 1.7
+    }
+  } else {
+    target.alert = target.sip = 0
+    target.stun = 0.43
+  }
   if (distance(a, g.wolf) < 18) g.events.push('impact')
-  if (--target.hp > 0) {
+  target.hp = Math.max(0, target.hp - (a.guardian ? 2 : 1) - (a.alien ? 1 : 0))
+  if (target.hp > 0) {
     if (target.bear) target.angry = 6
     return
   }
@@ -315,7 +367,7 @@ export function packTick(g, dt, input) {
   const w = g.wolf
   needs(g, dt)
   g.mate = null
-  if (!g.hidden && !g.human && !g.lift && !g.dig) {
+  if (!g.hidden && !g.human && !g.lift && !g.dig && !g.jumpHeight) {
     for (const a of g.wolves)
       if (
         !a.member &&
@@ -354,6 +406,12 @@ export function packTick(g, dt, input) {
     const adult = !a.pup || g.time - a.born >= 60
     a.wound = max(0, (a.wound || 0) - dt)
     a.feeding = false
+    if (a.pin > 0) {
+      a.pin = Math.max(0, a.pin - dt)
+      a.speed = a.bite = a.chew = 0
+      a.intercept = null
+      continue
+    }
     const danger = a.member && !a.wound && intercept(a, dangers, assigned)
     const plan =
       !danger &&

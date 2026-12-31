@@ -29,7 +29,7 @@ const bars = shots.map((shot) => {
 })
 
 /** Plays the backstory on the ridge. The caller owns state and what follows. */
-export function createIntro(world, spoken = () => {}) {
+export function createIntro(world, spoken = () => {}, settings = {}) {
   let stage, line, label
   function caption(next) {
     if (next === line) return
@@ -51,6 +51,7 @@ export function createIntro(world, spoken = () => {}) {
   return {
     start() {
       stage = createStage(world.objects, sound)
+      stage.view.quality = settings.quality
       line = null
       story.forEach((_, i) => clip('story/' + (i + 1)))
       $('intro-caption').classList.remove('shown')

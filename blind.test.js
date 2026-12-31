@@ -134,3 +134,19 @@ test('tracking skips pack leftovers and distinguishes a burst from a reload', ()
   hunter.reload = 3
   assert.match(report(g, hunter), /reloading/)
 })
+
+test('landmarks include cave cover and dealers while traps are threats', () => {
+  const g = hunt()
+  const dealer = { x: 4, z: 0, kind: 'Yeti', dealer: true, stranger: true }
+  const trap = { x: 1, z: 1, armed: true, label: 'Hunter trap' }
+  g.strangers = [dealer]
+  g.caves = [{ x: 0, z: 0 }]
+  g.traps = [trap]
+  g.cover = g.inCave = true
+  assert.deepEqual(find(g, 9), [g.caves[0], dealer])
+  assert.deepEqual(find(g, 2), [trap])
+  assert.match(position(g), /cave shelter/i)
+  assert.match(surroundings(g), /cave shelter/i)
+  g.robot = 15
+  assert.match(vitals(g), /robot.*15 seconds/i)
+})

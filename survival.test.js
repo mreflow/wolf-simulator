@@ -1,3 +1,4 @@
+import { finishShip } from './ship-replay.mjs'
 import { courtshipLength, familyAt } from './src/pack.js'
 import { mapRange } from './src/radar.js'
 import { wounded, wanted } from './src/survival.js'
@@ -26,7 +27,7 @@ test('thermal slows world time and survival counts active seconds', () => {
   assert.ok(g.survived < 4.01)
 })
 test('a ground mark claims land once per hold, then shrinks and expires', () => {
-  const g = arena()
+  const g = arena(180)
   g.wolf.x = 75
   advance(g, 0.1)
   assert.ok(!g.inside)
@@ -89,9 +90,9 @@ test('the first full moon changes the player until dawn, the next moon does not'
 })
 test('UFO lifts prey, hunters and player in the open while tree canopy is safe', () => {
   for (const protectedByTree of [false, true]) {
-    const g = arena(103)
+    const g = arena(3 * 180 + 103)
     if (protectedByTree) g.objects.push(tree)
-    g.flightDay = 1
+    g.flightDay = 4
     g.ufo = { x: 0, z: 0, age: 9 }
     const hunter = g.spawn('Hunter', -2, -1, 0)
     const prey = g.spawn('Doe', -3, 1, 0)
@@ -99,12 +100,13 @@ test('UFO lifts prey, hunters and player in the open while tree canopy is safe',
     assert.ok(hunter.abducted && prey.abducted)
     assert.equal(g.lift > 0, !protectedByTree)
     advance(g, 2)
-    assert.equal(g.end, protectedByTree ? undefined : 'Abducted')
+    assert.equal(!!g.aboard, !protectedByTree)
+    assert.ok(!g.end)
   }
 })
 test('a wolf can escape the beam before being taken', () => {
-  const g = arena(103)
-  g.flightDay = 1
+  const g = arena(3 * 180 + 103)
+  g.flightDay = 4
   g.ufo = { x: 0, z: 0, age: 9 }
   advance(g, 2.2)
   assert.ok(g.lift > 0)
@@ -239,10 +241,11 @@ test('eight unique adult wolves can each start a family, offspring cannot be par
     advance(g, courtshipLength + 0.15, { bond: true })
     advance(g, 0.1)
   }
-  assert.equal(g.packCount, 24)
-  assert.equal(g.wolves.filter((a) => a.pup).length, 16)
+  assert.equal(g.packCount, 14)
+  assert.equal(g.wolves.filter((a) => a.pup).length, 4)
+  assert.equal(g.wolves.filter((a) => a.guardian).length, 2)
   advance(g, 1, { bond: true })
-  assert.equal(g.packCount, 24)
+  assert.equal(g.packCount, 14)
   assert.equal(g.mate, null)
 })
 test('family follows the player, pups patrol and grow the minimap before returning', () => {
@@ -298,12 +301,13 @@ test('an uninterrupted multi-day run has repeating full moons, weather, and visi
     weather = new Set()
   for (let i = 0; i < 680; i++) {
     advance(g, 1, { dig: true })
+    if (g.aboard) finishShip(g)
     if (g.full) fullMoons.add(g.day)
     if (g.ufo) visits.add(g.day)
     weather.add(g.weather)
   }
   assert.deepEqual([...fullMoons], [1, 4])
-  assert.deepEqual([...visits], [1, 2, 3, 4])
+  assert.ok(visits.has(1) && visits.size <= 2)
   assert.deepEqual([...weather], ['Clear', 'Rain', 'Blizzard'])
   assert.ok(!g.end && g.survived > 679)
 })

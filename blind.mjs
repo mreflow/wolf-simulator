@@ -45,7 +45,11 @@ try {
   await p.goto('http://127.0.0.1:5187/')
   await p.waitForSelector('#start svg')
   await p.evaluate(async () => {
-    const { Hunt } = await import('/src/sim.js')
+    const { Hunt } = await import(
+      performance
+        .getEntriesByType('resource')
+        .find((e) => e.name.includes('/src/sim.js')).name
+    )
     const tick = Hunt.prototype.tick
     Hunt.prototype.tick = function (...a) {
       window.sim = this
@@ -95,6 +99,9 @@ try {
   await press('Escape', /Main menu/)
   await p.locator('#settings').focus()
   await press('Enter', /Settings/)
+  await press('ArrowDown', /Graphics.*High/)
+  await press('ArrowLeft', /Graphics.*Medium/)
+  await press('ArrowRight', /Graphics.*High/)
   await press('ArrowDown', /slider/)
   await press('Escape', /Main menu/)
   console.log('menus speak')
@@ -149,6 +156,7 @@ try {
   await press('o', /^Survived .*hectares of territory/)
   await press('j', /No pack yet/)
   await press('i', /meters/)
+  await press('9', /Yeti, .*defense dealer/)
   await press('4', /Barbecue, 20 meters/)
   await p.keyboard.press('x')
   await p.waitForFunction(() => {
@@ -163,11 +171,12 @@ try {
   // Play the opening by ear: track prey, stay on it, sprint and bite, then eat.
   await p.evaluate(() => {
     for (const a of sim.actors) if (a.hunter || a.bear) a.eaten = true
+    sim.strangers = []
   })
   await press('2', /No threats in range/)
   await press('n', /Nothing tracked/)
   await p.keyboard.press('1')
-  for (const k of ['x', 'w', 'Shift', 'Space']) await p.keyboard.down(k)
+  for (const k of ['x', 'w', 'Shift', 'z']) await p.keyboard.down(k)
   await p.waitForFunction(
     () => sim.actors.some((a) => a.dead && !a.hunter),
     null,
@@ -192,7 +201,7 @@ try {
     }
   }
   await p.waitForFunction(() => sim.count === 1, null, { timeout: 30000 })
-  await p.keyboard.up('Space')
+  await p.keyboard.up('z')
   await heard(/Fed on/)
   console.log('hunted and ate with keys and sound only')
 

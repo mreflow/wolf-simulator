@@ -1,51 +1,19 @@
 import { seedRandom } from './sim.js'
 import { shop } from './trade.js'
 
-export const span = 48
-export const regions = [
-  'Frostpine Ridge',
-  'Fern Valley',
-  'Amber Highlands',
-  'Redstone Barrens',
-]
-const { sin, cos, hypot, floor, abs } = Math
-export const cell = (x) => floor(x / span + 0.5)
+import { span, cell, basin, caveWalls } from './basins.js'
+export { span, cell }
+import { regions, regionAt } from './climate.js'
+export { regions, regionAt }
+export { climateAt } from './climate.js'
+const { sin, cos, hypot, abs } = Math
+
 export const cellKey = (i, j) => i + ':' + j
 export const tileSeed = (seed, i, j) =>
   (seed ^ Math.imul(i, 73856093) ^ Math.imul(j, 19349663)) >>> 0
 
-// Warp broad climate bands with two independent waves. The first thaw
-// always happens outside the starting glade, in any direction of travel.
-export function climateAt(seed, x, z) {
-  if (seed == null) return 0
-  const phase = (seed % 8192) * 0.002
-  const u = x * cos(phase) - z * sin(phase),
-    v = x * sin(phase) + z * cos(phase)
-  const r = hypot(x, z)
-  // Beyond the first valley two longer waves break up the climate bands
-  // into basins and peninsulas, with different routes through each seed.
-  const far = Math.min(1, Math.max(0, (r - 100) / 240))
-  const warp =
-    far *
-    (94 * sin(0.011 * u + phase) * cos(0.014 * v - phase) +
-      68 * sin(0.008 * v + 0.012 * u))
-  return Math.max(
-    0,
-    (r +
-      warp -
-      71 +
-      14 * sin(0.043 * u + phase) +
-      12 * cos(0.058 * v) +
-      0.28 * u +
-      28 * sin(0.018 * v - phase)) /
-      97,
-  )
-}
-export function regionAt(seed, x, z) {
-  const k = climateAt(seed, x, z)
-  return floor(k + 0.5) % regions.length
-}
 function generate(seed, i, j) {
+  const { pond, cave } = basin(i, j)
   const id = tileSeed(seed, i, j),
     rand = seedRandom(id)
   const x0 = (i - 0.5) * span,
@@ -64,9 +32,13 @@ function generate(seed, i, j) {
       : 8 + rand() * 13
     if (rand() > [0.86, 0.74, 0.46, 0.52][zone]) continue
     if (
+      (pond && hypot(x - pond.x, z - pond.z) < pond.radius + 2 + r) ||
+      (cave && hypot(x - cave.x, z - cave.z + 3) < 9 + r) ||
       (abs(x) < (z < -16 ? 7 : 4) + r && z < 6 && z > -32) ||
       hypot(x + 12, z + 16) < 5 + r ||
       hypot(x - shop.x, z - shop.z) < 5 + r ||
+      hypot(x + 34, z + 4) < 4 + r ||
+      hypot(x - 37, z - 36) < 4 + r ||
       hypot(x + 6, z + 6) < 2 + r
     )
       continue
@@ -76,7 +48,7 @@ function generate(seed, i, j) {
       continue
     objects.push({ x, z, r, h, rock, zone })
   }
-  return { i, j, id, seed, objects }
+  return { i, j, id, seed, objects, pond, cave }
 }
 const stall = [-1.1, 0, 1.1].map((dx) => ({
   x: shop.x + dx,
@@ -108,6 +80,7 @@ export function stream(g) {
       const tile = g.tiles?.get(key) ?? generate(g.seed, i, j)
       active.set(key, tile)
       objects.push(...tile.objects)
+      if (tile.cave) objects.push(...caveWalls(tile.cave))
     }
   if (active.has('0:0')) objects.push(...stall)
   g.tiles = active

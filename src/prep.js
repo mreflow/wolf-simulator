@@ -1,6 +1,10 @@
+import { bakedParts, readGeometry } from './geometry-file.js'
+import { prebaked } from './rig-file.js'
 import { Body } from './wildlife/sculpt.js'
 const models = new Map()
-function batch(kinds) {
+async function batch(kinds) {
+  kinds = await prebaked(kinds, models)
+  if (!kinds.length) return
   return new Promise((resolve) => {
     if (typeof Worker === 'undefined') return resolve()
     let worker
@@ -33,6 +37,15 @@ function batch(kinds) {
 }
 
 export const modelsReady = Promise.all([
+  prebaked(
+    [
+      'Animals',
+      'Critters',
+      globalThis.matchMedia?.('(pointer:coarse)').matches ? 'Tufts' : 'Guard',
+    ],
+    bakedParts,
+    readGeometry,
+  ),
   batch(['Wolf']),
   batch(['Bear', 'Human']),
   batch(['Stag', 'Hare']),

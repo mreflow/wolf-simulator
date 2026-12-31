@@ -9,7 +9,7 @@
     <meta name="theme-color" content="#0b161b" />
     <title>Wolf Simulator • Frostpine Ridge</title>
     <link rel="icon" href="data:," />
-    <link rel="preload" href="/wolf.png" as="image" />
+    <link rel="preload" href="/wolf.webp" as="image" />
   </head>
   <body>
     <main>
@@ -55,7 +55,7 @@
         <div id="stats"></div>
         <div id="hints">
           <kbd>V</kbd> View <kbd>Q</kbd> Scent map <kbd>F</kbd> Thermal
-          <kbd>H</kbd> Howl <kbd>B</kbd> Dig <kbd>M</kbd> Mark <kbd>G</kbd> Mate
+          <kbd>Space</kbd> Jump <kbd>Z</kbd> Attack <kbd>M</kbd> Mark
         </div>
         <button
           class="round"
@@ -80,6 +80,8 @@
             aria-label="Hold to mark territory"
           ></button>
           <div id="actions">
+            <button data-code="Space">Jump</button>
+            <button id="interact" data-code="KeyE" hidden>Use</button>
             <button data-code="KeyG" id="mate" hidden>Mate</button>
             <button data-code="KeyV" aria-label="Switch view">View</button>
             <button data-code="KeyF" aria-label="Wolf vision">Heat</button>
@@ -89,9 +91,9 @@
             <button id="grill" data-code="KeyE" hidden>Grill</button>
           </div>
           <button
-            data-code="Space"
+            data-code="KeyZ"
             data-icon="paw"
-            aria-label="Bite or feed"
+            aria-label="Bite, feed, throw or shoot"
           ></button>
         </div>
       </div>

@@ -1,9 +1,10 @@
 import { regions } from './land.js'
 import { courtshipLength } from './pack.js'
 import { shop } from './trade.js'
-import { radar } from './radar.js'
+import './frontier.css'
+import { radar, sights } from './radar.js'
 import { camp, wantedThresholds } from './survival.js'
-import { direction } from './sim.js'
+import { clamp, direction } from './sim.js'
 export const $ = (id) => document.getElementById(id)
 const paths = {
   drop: 'M12 2C9 7 5 11 5 15a7 7 0 0 0 14 0C19 11 15 7 12 2ZM8.5 15a3.5 3.5 0 0 0 3.5 3.5',
@@ -51,6 +52,29 @@ for (const [key, name, c, title] of meters)
       icon(name) +
       '</div></div>',
   )
+$('stats').insertAdjacentHTML(
+  'beforeend',
+  '<div id="combat" hidden>' +
+    [
+      ['attack', 'Attack'],
+      ['defense', 'Defense'],
+      ['pressure', 'Pressure'],
+    ]
+      .map(
+        ([id, name]) => `<div><small>${name}</small><b id="${id}"></b></div>`,
+      )
+      .join('') +
+    '</div>',
+)
+$('hud').insertAdjacentHTML(
+  'beforeend',
+  `<div id="finds"></div>
+  <div id="goal" hidden>
+    <div id="challenge"><span id="goal-title"></span><b id="goal-count"></b></div>
+    <div id="award" role="status"></div>
+  </div>
+  <div id="cinema" hidden><span id="cinema-skip"></span><i></i></div>`,
+)
 for (let i = -8; i < 40; i++) {
   const span = document.createElement('span')
   span.style.left = i * 42 + 'px'
@@ -125,6 +149,47 @@ export function timer(t) {
     .map((n) => String(n).padStart(2, '0'))
     .join(':')
 }
+const whole = (n) => Math.floor(n).toLocaleString('en-US')
+/** Combat numbers, the current challenge and the abduction letterbox. */
+function frontier(game, touch) {
+  const { goal, award, aboard } = game
+  $('combat').hidden = game.attackPower == null
+  if (!$('combat').hidden) {
+    const pressure = clamp(Math.round(game.pressure || 0), 0, 10)
+    text('attack', String(Math.round(game.weaponDamage ?? game.attackPower)))
+    text('defense', Math.round(game.defense || 0) + '%')
+    text('pressure', pressure + '/10')
+    $('pressure').style.setProperty('--load', pressure * 10 + '%')
+    $('pressure').classList.toggle('high', pressure >= 7)
+  }
+  $('goal').hidden = !goal && !award
+  $('challenge').hidden = !goal || !!award
+  $('goal').classList.toggle('won', !!award)
+  text('award', award ? 'Unlocked  ·  ' + award : '')
+  if (goal) {
+    const done = clamp(goal.progress, 0, goal.target)
+    text('goal-title', goal.title)
+    text('goal-count', whole(done) + '/' + whole(goal.target))
+    $('goal').style.setProperty(
+      '--done',
+      (goal.target ? (done / goal.target) * 100 : 0) + '%',
+    )
+  }
+  $('hud').classList.toggle('aboard', !!aboard)
+  $('hud').classList.toggle('boarding', aboard?.phase === 'fight')
+  $('cinema').hidden = !aboard
+  if (aboard) {
+    text('cinema-skip', game.hint(touch))
+    $('cinema').style.setProperty(
+      '--ride',
+      (aboard.phase === 'fight'
+        ? 1 - aboard.remaining / aboard.total
+        : clamp(aboard.time / aboard.duration, 0, 1)) *
+        100 +
+        '%',
+    )
+  }
+}
 const landmarks = [
   [camp, 'Barbecue'],
   [shop, 'Wolf shop'],
@@ -136,6 +201,8 @@ const landmarks = [
 })
 export function hud(game, world, touch, best) {
   const w = game.wolf
+  frontier(game, touch)
+  if (game.aboard) return
   for (const [key] of meters)
     $(key).style.setProperty('--amount', Math.round(w[key]) + '%')
   const hunter = game.danger
@@ -248,7 +315,16 @@ export function hud(game, world, touch, best) {
     )
   else if (game.bleed) tags.push('Blood scent ' + Math.round(game.bleed) + '%')
   $('hud').classList.toggle('fury', !!game.fury)
-  if (game.human) tags.push('Human')
+  if (game.human) tags.push(game.ammo ? 'Human · Rifle ×' + game.ammo : 'Human')
+  if (game.outlaw?.stars) tags.push('Kangaroo ' + '★'.repeat(game.outlaw.stars))
+  for (const [key, name] of [
+    ['trip', 'Dream'],
+    ['robot', 'Robot'],
+    ['rage', 'Rage'],
+    ['curse', 'Cursed'],
+    ['hybrid', 'Hybrid'],
+  ])
+    if (game[key] > 0) tags.push(name + ' ' + Math.ceil(game[key]) + 's')
   if (game.vision) tags.push('Thermal  ×0.35')
   if (game.boost) tags.push('Swift ' + Math.ceil(game.boost) + 's')
   else if (game.howlWait) tags.push('Howl in ' + Math.ceil(game.howlWait) + 's')
@@ -256,39 +332,53 @@ export function hud(game, world, touch, best) {
     tags.push(Math.ceil(w.hp) + ' HP  ·  Limp ' + Math.ceil(game.limp) + 's')
   if (game.cold > 6) tags.push('Cold ' + Math.round(game.cold) + '%')
   if (game.cover && (game.heli || game.ufo || game.storm))
-    tags.push('Tree cover')
+    tags.push(game.inCave ? 'Cave shelter' : 'Tree cover')
   text('conditions', tags.join('  ·  '))
   text(
     'event',
-    game.atShop
-      ? touch
-        ? 'Tap Shop'
-        : 'R  ·  Enter wolf shop'
-      : game.hidden
-        ? 'In the den'
-        : w.pull > 0
-          ? 'UFO pulling  ·  Run under trees'
-          : game.sharks.length
-            ? game.bait
-              ? 'Sharks on hunter  ·  Eat to heal'
-              : game.sharks.some((s) => s.phase === 'circle')
-                ? 'Snow shark  ·  Dodge sideways'
-                : 'Snow sharks  ·  Eat to heal'
-            : game.bleed > 28
-              ? 'Blood in the snow  ·  Find food'
-              : game.heli && !game.human && !game.cover
-                ? 'Air patrol  ·  Find trees'
-                : game.ufo && !game.cover
-                  ? 'UFO  ·  Find trees'
-                  : game.cold > 70
-                    ? 'Freezing  ·  Dig or find fire'
-                    : game.storm > 0.4
-                      ? 'Dig to shelter'
-                      : game.time < 7
-                        ? touch
-                          ? 'Tap bolt · Hold paw to bite'
-                          : 'Shift to sprint · Hold Space to bite'
-                        : '',
+    game.ufo?.firstNight
+      ? w.pull > 0
+        ? 'UFO beam  ·  Boarding the ship'
+        : 'UFO locked on  ·  Prepare for abduction'
+      : game.pinned > 0
+        ? 'Pinned  ·  ' + Math.ceil(game.pinned) + 's'
+        : game.atShop
+          ? touch
+            ? 'Tap Shop'
+            : 'R  ·  Enter wolf shop'
+          : game.hidden
+            ? 'In the den'
+            : w.pull > 0
+              ? 'UFO pulling  ·  Run under trees'
+              : game.sharks.length
+                ? game.bait
+                  ? 'Sharks on hunter  ·  Eat to heal'
+                  : game.sharks.some((s) => s.phase === 'circle')
+                    ? 'Snow shark  ·  Dodge sideways'
+                    : 'Snow sharks  ·  Eat to heal'
+                : game.bleed > 28
+                  ? 'Blood in the snow  ·  Find food'
+                  : game.heli && !game.human && !game.cover
+                    ? 'Air patrol  ·  Find trees'
+                    : game.ufo && !game.cover
+                      ? 'UFO  ·  Find trees'
+                      : game.cold > 70
+                        ? 'Freezing  ·  Dig or find fire'
+                        : !game.inCave && game.storm > 0.4
+                          ? 'Dig to shelter'
+                          : game.time < 7
+                            ? touch
+                              ? game.human
+                                ? game.ammo
+                                  ? 'Tap paw to shoot'
+                                  : 'Tap paw to throw rocks'
+                                : 'Tap bolt to sprint · Hold paw to bite'
+                              : game.human
+                                ? game.ammo
+                                  ? 'Space to jump · Z or click to shoot'
+                                  : 'Space to jump · Z or click to throw rocks'
+                                : 'Space to jump · Hold Z or click to bite'
+                            : '',
   )
   $('map').style.setProperty('--growth', Math.min(1, game.territory / 1.5))
   radar($('map'), game)
@@ -367,15 +457,17 @@ export function hud(game, world, touch, best) {
       'rotate(' + (direction(w, nearest) - w.yaw) + 'rad)'
   for (const a of sorted) {
     const d = Math.hypot(a.x - w.x, a.z - w.z)
+    const rifle = game.human && a.hunter && a.dead && !a.rifleTaken
     if (
-      (a.hunter && a.dead && !(a.marked && game.scent)) ||
+      (a.hunter && a.dead && !rifle && !(a.marked && game.scent)) ||
       a.playerFed ||
       d > (a.hunter ? 38 : 32) ||
       (!a.angry && !game.scent && !(a.dead && d < 12) && a !== game.danger)
     )
       continue
     if (a.dead && d < 3 && !a.marked) continue
-    const v = world.project(a)
+    // Project nearby marks just below eye height, above the fallen body.
+    const v = world.project(a, a.marked && d < 3 ? 1.12 : undefined)
     if (v.z > 1 || v.z < 0 || Math.abs(v.x) > 0.95 || Math.abs(v.y) > 1)
       continue
     if (n >= 2 && a !== game.danger && !a.dead) continue
@@ -400,11 +492,39 @@ export function hud(game, world, touch, best) {
     el.style.left = 50 + v.x * 50 + '%'
     el.style.top = 50 - v.y * 50 + '%'
     el.textContent =
-      (a.marked ? 'Your mark' : a.dead ? 'Feed' : a.kind) +
+      (rifle ? 'Rifle' : a.marked ? 'Your mark' : a.dead ? 'Feed' : a.kind) +
       ' · ' +
       Math.round(d) +
       ' m'
   }
   for (; n < $('markers').children.length; n++)
     $('markers').children[n].hidden = true
+  let k = 0
+  for (const { p, d, label, tone, lift } of sights(game)) {
+    if (d < 3) continue
+    const v = world.project(p, lift)
+    if (v.z > 1 || v.z < 0 || Math.abs(v.x) > 0.9 || Math.abs(v.y) > 0.75)
+      continue
+    if (
+      tagged.some(
+        (t) =>
+          Math.abs(t.x - v.x) * innerWidth < 260 &&
+          Math.abs(t.y - v.y) * innerHeight < 76,
+      )
+    )
+      continue
+    tagged.push({ x: v.x, y: v.y })
+    let el = $('finds').children[k++]
+    if (!el) {
+      el = document.createElement('span')
+      $('finds').append(el)
+    }
+    el.hidden = false
+    el.className = 'tag find ' + tone
+    el.style.left = 50 + v.x * 50 + '%'
+    el.style.top = 50 - v.y * 50 + '%'
+    el.textContent = label + ' · ' + Math.round(d) + ' m'
+  }
+  for (; k < $('finds').children.length; k++)
+    $('finds').children[k].hidden = true
 }

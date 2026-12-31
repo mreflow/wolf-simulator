@@ -1,3 +1,4 @@
+import { playerSize } from './player.js'
 import * as T from 'three'
 import { height } from './sim.js'
 const { sin, cos } = Math
@@ -80,6 +81,7 @@ export function effects(scene) {
         'ZXY',
       )
       dummy.scale.set(0.99, 1, g.human ? 1.04 : 1.94)
+      if (!g.human && !g.courtship) dummy.scale.multiplyScalar(playerSize)
       add(shadow)
     }
     for (const wolf of g.wolves) {

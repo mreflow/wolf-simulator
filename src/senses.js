@@ -51,6 +51,7 @@ export const categories = {
   5: ['wolf shop', ''],
   6: ['loot and carcasses', 'No loot or carcasses in range'],
   7: ['tree cover', 'No trees nearby'],
+  9: ['wilderness landmarks', 'No landmarks nearby'],
   8: ['territory', 'You have no territory left. Hold M to mark some'],
 }
 const grill = { ...camp, label: 'Barbecue' }
@@ -66,6 +67,8 @@ export function find(g, category, reach = mapRange(g)) {
       2: () => [
         ...g.actors.filter((a) => live(a) && (a.hunter || a.bear)),
         ...g.sharks,
+        ...g.strangers.filter((a) => live(a) && !a.dealer),
+        ...g.traps.filter((a) => a.armed),
         ...[g.heli, g.ufo].filter(Boolean),
       ],
       3: () => g.wolves.filter((a) => !a.member),
@@ -73,12 +76,22 @@ export function find(g, category, reach = mapRange(g)) {
       5: () => [store],
       6: () => [
         ...g.bottles,
+        ...(g.mushrooms || []),
         ...g.actors.filter(
-          (a) => a.dead && !a.eaten && (a.hunter ? !a.looted : !a.playerFed),
+          (a) =>
+            a.dead &&
+            !a.eaten &&
+            (a.hunter ? !a.looted || (g.human && !a.rifleTaken) : !a.playerFed),
         ),
       ],
       7: () => g.objects.filter((o) => !o.rock),
       8: () => g.claims,
+      9: () => [
+        ...g.cores,
+        ...g.ponds,
+        ...g.caves,
+        ...g.strangers.filter((a) => a.dealer),
+      ],
     }[category]?.() ?? []
   const far = category > 3 && category !== 6 ? Infinity : reach
   return list
@@ -89,6 +102,11 @@ export function find(g, category, reach = mapRange(g)) {
 }
 
 export function name(g, a) {
+  if (g.caves.includes(a)) return 'Cave'
+  if (g.ponds.includes(a)) return 'Alligator pond'
+  if (g.mushrooms?.includes(a)) return 'Wild mushroom'
+  if (a.hunter && a.dead && g.human && !a.rifleTaken)
+    return a.looted ? 'Rifle' : 'Rifle and bone'
   if (a.label) return a.label
   if (a === g.heli) return 'Helicopter'
   if (a === g.ufo) return 'UFO'
@@ -103,6 +121,9 @@ export function name(g, a) {
 
 function mood(g, a) {
   if (a.dead || !a.kind) return ''
+  if (a.stranger)
+    return a.dealer ? 'defense dealer' : a.attack ? 'attacking' : 'nearby'
+  if (a.hunter && a.pursuit) return 'pursuing the kangaroo'
   if (a.hunter && a.rounds) return 'firing a burst'
   if (a.hunter)
     return a.reload
@@ -122,7 +143,7 @@ function mood(g, a) {
 export function report(g, a) {
   const w = g.wolf
   const parts = [name(g, a) + ', ' + where(w, a), mood(g, a)]
-  const prey = a.kind && !a.dead && !a.hunter && !a.bear
+  const prey = !a.stranger && a.kind && !a.dead && !a.hunter && !a.bear
   if (prey && canSmellWolf(g, a)) parts.push('it can smell you from here')
   return parts.filter(Boolean).join(', ')
 }
@@ -138,7 +159,8 @@ export function surroundings(g) {
     ...[grill, store].filter((p) => range(p, g.wolf) < 20),
   ]
   const list = all.slice(0, 5).map((a) => report(g, a))
-  if (g.cover) list.push('You are under tree cover')
+  if (g.inCave) list.push('Cave shelter')
+  else if (g.cover) list.push('You are under tree cover')
   return list.length ? list.join('. ') : 'Nothing close by'
 }
 
@@ -185,6 +207,17 @@ export function vitals(g) {
     g.howlWait ? 'howl in ' + Math.ceil(g.howlWait) + ' seconds' : 'howl ready',
   )
   if (g.human) list.push('human form')
+  if (g.human && g.ammo) list.push('rifle, ' + g.ammo + ' rounds')
+  if (g.outlaw) list.push('Kangaroo wanted level ' + g.outlaw.stars)
+  for (const [k, label] of [
+    ['trip', 'mushroom power'],
+    ['robot', 'robot wolf'],
+    ['hybrid', 'alien hybrid'],
+    ['rage', 'protective rage'],
+    ['curse', 'rabid bite'],
+    ['pinned', 'pinned'],
+  ])
+    if (g[k]) list.push(label + ' for ' + Math.ceil(g[k]) + ' seconds')
   return list.join(', ')
 }
 
@@ -202,7 +235,7 @@ export function position(g) {
         ' of the starting glade',
     g.inside ? 'inside your territory' : 'outside your territory',
     'your scent drifts ' + side(angle(g.wind - w.yaw)),
-    g.cover ? 'under trees' : 'in the open',
+    g.inCave ? 'in cave shelter' : g.cover ? 'under trees' : 'in the open',
   ].join(', ')
 }
 
@@ -213,6 +246,13 @@ export function progress(g, clock, period, best) {
     best ? 'best ' + clock(best) : '',
     spoken(period),
     g.stars ? 'wanted level ' + g.stars + ' of 5' : 'not wanted',
+    'pressure ' + g.pressure + ' of 10',
+    'attack ' +
+      (g.weaponDamage ?? g.attackPower) +
+      ', defense ' +
+      g.defense +
+      ' percent',
+    g.goal ? 'Goal. ' + g.goal.title : '',
     n(g.count, 'meal'),
     n(g.takedowns, 'hunter') + ' down',
     n(g.account.bones, 'bone'),

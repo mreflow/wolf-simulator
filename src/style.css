@@ -48,7 +48,7 @@ main,
   background:
     linear-gradient(0deg, #030e15a8, transparent 22%),
     linear-gradient(90deg, #01101752, transparent 60%),
-    url(/wolf.png) center center/cover;
+    url(/wolf.webp) center center/cover;
 }
 #snow {
   pointer-events: none;
@@ -550,7 +550,7 @@ kbd {
     background-position: 75% center;
     background-image:
       linear-gradient(0deg, #06141d 24%, #05131cb8 40%, transparent 68%),
-      url(/wolf.png);
+      url(/wolf.webp);
     background-size:
       auto 100%,
       auto 76%;
@@ -1339,4 +1339,17 @@ button {
   #hud.dining #message {
     bottom: 14%;
   }
+}
+#milestones {
+  margin: 10px 0 18px;
+  text-align: left;
+}
+#milestones summary {
+  cursor: pointer;
+  color: var(--gold);
+  font: 600 18px var(--display);
+  padding: 7px 0;
+}
+#milestones .row {
+  gap: 12px;
 }

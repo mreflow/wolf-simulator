@@ -1,7 +1,9 @@
 import { strideAt } from './wildlife/wolf-gait.js'
 import { pawStep, pawRate } from './paws.js'
 import { cueStart, renderRomance } from './romance.js'
-let ac, master, buffer
+import { foley } from './foley.js'
+import { tripScore } from './trip-score.js'
+let ac, master, buffer, tripMusic, audible
 /** The shared audio context. Call from a click or key press first. */
 export function audio() {
   if (!ac) open()
@@ -59,12 +61,15 @@ function open() {
   // Silent until a screen asks for sound.
   master.gain.value = 0
   master.connect(ac.destination)
+  tripMusic = tripScore(ac, master)
   buffer = ac.createBuffer(1, ac.sampleRate * 8, ac.sampleRate)
   const samples = buffer.getChannelData(0)
   for (let i = 0; i < samples.length; i++) samples[i] = Math.random() * 2 - 1
 }
 export function volume(level) {
   audio().resume()
+  audible = level > 0
+  if (!audible) tripMusic.stop()
   master.gain.setTargetAtTime(level, ac.currentTime, 0.035)
 }
 const surfaces = []
@@ -89,6 +94,8 @@ export function footfall(game) {
     !distance ||
     distance > 2 ||
     game.lift ||
+    game.jumpHeight ||
+    game.aboard ||
     game.hidden ||
     game.courtship
   )
@@ -138,7 +145,21 @@ export function footfall(game) {
       -side,
     )
 }
+const lastPlayed = new Map()
 export function sound(event) {
+  if (event === 'rifle') {
+    noise(6500, 0.095, 1.12)
+    noise(430, 0.54, 1.65, 0.005)
+    noise(1100, 0.44, 0.27, 0.145, -0.58)
+    noise(560, 0.65, 0.22, 0.24, 0.55)
+    return
+  }
+  if (event === 'reload') {
+    noise(2500, 0.064, 0.48)
+    noise(790, 0.105, 0.67, 0.085)
+    noise(4300, 0.046, 0.28, 0.15)
+    return
+  }
   if (event === 'fin') {
     noise(360, 0.75, 1.3)
     noise(3700, 0.47, 0.32, 0.12)
@@ -195,6 +216,14 @@ export function sound(event) {
     noise(1400, 0.36, 0.21)
     noise(1950, 0.26, 0.18, 0.23)
   }
+  if (!ac || typeof event !== 'string') return
+  // Several dogs can spot the wolf at once, or two goals can unlock
+  // together. Keep the transient clear instead of summing identical hits.
+  if (event === 'bark' || event === 'achievement') {
+    if (ac.currentTime - (lastPlayed.get(event) ?? -Infinity) < 0.25) return
+    lastPlayed.set(event, ac.currentTime)
+  }
+  foley(ac, event, master)
 }
 let cue, playing
 function stopCue() {
@@ -239,11 +268,14 @@ export async function narrate(line) {
   teller.start()
 }
 export function quiet() {
+  audible = false
+  tripMusic?.stop()
   stopCue()
   if (ac) master.gain.setTargetAtTime(0, ac.currentTime, 0.045)
 }
 let environment
 export function pulse(game, dt) {
+  if (audible) tripMusic.play(game)
   score(game.courtship)
   if (game.courtship) return
   if (!ac) return
@@ -256,6 +288,27 @@ export function pulse(game, dt) {
     return true
   }
   const pan = () => Math.random() * 1.5 - 0.75
+  if (game.aboard) {
+    // The cabin takes over from forest ambience. Short overlapping motor
+    // pulses tighten toward ejection, with a scanner moving between ears.
+    const phase = Math.min(1, game.aboard.time / (game.aboard.duration || 8))
+    if (due('cabin', 0.52 - phase * 0.3, 0.08)) {
+      const motor = noise(115 + phase * 90, 0.86, 0.32)
+      motor.Q.value = 7
+    }
+    if (due('scan', 1.12, 0.65)) {
+      const scan = noise(
+        470,
+        0.74,
+        0.08,
+        0,
+        Math.sin(game.aboard.time * 2) * 0.8,
+      )
+      scan.Q.value = 13
+      scan.frequency.exponentialRampToValueAtTime(1720, now + 0.58)
+    }
+    return
+  }
   if (!game.hidden && !game.storm && due('wind', 6, 14)) {
     const gust = noise(
       game.zone ? 610 : 365,

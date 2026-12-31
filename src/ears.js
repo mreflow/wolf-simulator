@@ -1,9 +1,11 @@
 import { audio, clip } from './sound.js'
+import { foley } from './foley.js'
 import { camp } from './survival.js'
 import { shop } from './trade.js'
 import { bearing, range } from './senses.js'
 const { sin, cos, hypot, min, max, floor, random, abs, PI } = Math
 const pick = (list) => list[floor(random() * list.length)]
+const meleeReach = { Hound: 1.2, Caveman: 2.1, 'Rabid human': 1.3 }
 const files = [
   'deer-step-1',
   'deer-step-2',
@@ -128,6 +130,9 @@ export function createEars() {
     osc.start(t)
     osc.stop(t + length)
   }
+  function signal(name, at = centre, gain = 1) {
+    if (ac) foley(ac, name, chain(at, gain).filter, at.rate)
+  }
   const beacon = {}
   let round = 0
   function loop(id, name, gain, at, rate = 1) {
@@ -160,6 +165,10 @@ export function createEars() {
   }
   // Short cues without a recording. Exact pitch and timing carry the meaning.
   const cues = {
+    trap: (at) => signal('trapTick', at),
+    cave: (at) => signal('cave', at, 0.84),
+    pond: (at) => signal('pond', at),
+    stranger: (kind, at) => signal(kind, at),
     reach: () => {
       tone(1250, 0.07, 0.3)
       tone(1650, 0.09, 0.3, centre, 0.06)
@@ -271,20 +280,85 @@ export function createEars() {
       if (m.bolt > 0 && (m.bolt -= dt) <= 0) hit('hunter-reload', 0.9, at)
     }
   }
+  function encounters(g, dt, near) {
+    const w = g.wolf
+    const place = (a, d) => placed(bearing(w, a), d)
+    const strangers = near(
+      (g.strangers ?? []).filter((a) => !a.dead),
+      36,
+    )
+    // The nearest attack gets the dodge signal immediately, even when
+    // the attacker is outside the two ordinary calling voices.
+    let warned = false
+    for (const [i, [d, a]] of strangers.entries()) {
+      const m = recall(a)
+      // These bites and club strikes do damage on the first attack frame.
+      // Warn half a second earlier when closing directly on the player.
+      const reach = meleeReach[a.kind]
+      const closing =
+        reach &&
+        !g.hidden &&
+        a.cooldown < 0.5 &&
+        d < reach + a.speed * 0.55 &&
+        cos(bearing(a, w)) > 0.7
+      const attacking = a.attack > 0 || closing
+      if (
+        attacking &&
+        !m.attacking &&
+        !warned &&
+        (!a.victim || a.victim === w)
+      ) {
+        cues.dodge(place(a, d))
+        warned = true
+        m.every = 1.2
+      }
+      m.attacking = attacking
+      if (i < 2 && !m.attacking) {
+        if (i && !m.every) m.every = 0.65
+        every(a, dt, 3 + random() * 2, () => cues.stranger(a.kind, place(a, d)))
+      }
+    }
+    for (const [d, a] of near(
+      (g.traps ?? []).filter((a) => a.armed),
+      14,
+    ).slice(0, 1)) {
+      const m = recall(a)
+      // Compare elapsed time to the current distance, so sprinting in
+      // doesn't leave us waiting on a distant trap's long interval.
+      m.elapsed = (m.elapsed ?? Infinity) + dt
+      if (m.elapsed >= 0.24 + d * 0.105) {
+        cues.trap(place(a, d))
+        m.elapsed = 0
+      }
+    }
+    for (const [d, a] of near(g.caves ?? [], 24).slice(0, 1))
+      every(a, dt, 3.8 + random(), () => cues.cave(place(a, d)))
+    // A large pond can have its centre well out of earshot.
+    for (const [d, a] of near(g.ponds ?? [], 16, (a) =>
+      max(0, range(w, a) - a.radius),
+    ).slice(0, 1))
+      every(a, dt, 2.5 + random(), () => cues.pond(place(a, d)))
+  }
   function body(g, dt, s) {
     const w = g.wolf
     // Feel for trunks and rocks: a knock on contact, a low tick just before.
     const wanted = hypot(g.vx, g.vz) * dt,
       moved = hypot(w.x - s.x, w.z - s.z)
     s.knock -= dt
-    if (wanted > 0.015 && moved < wanted * 0.6 && s.knock <= 0 && !g.hit) {
+    if (
+      !g.jumpHeight &&
+      wanted > 0.015 &&
+      moved < wanted * 0.6 &&
+      s.knock <= 0 &&
+      !g.hit
+    ) {
       const block = g.nearby(w).find((o) => range(w, o) < o.r + 0.42)
       if (block) {
         s.knock = 0.55
         hit(block.rock ? 'rock' : 'bump', 0.8, placed(bearing(w, block), 1))
       }
     }
-    if (g.speed > 1 && !g.backwards) {
+    if (g.speed > 1 && !g.backwards && !g.jumpHeight) {
       const reach = 1.1 + g.speed * 0.32
       let ahead,
         near = reach
@@ -348,15 +422,16 @@ export function createEars() {
           inside: g.inside,
         }
       }
-      if (g.courtship) return this.still()
+      if (g.courtship || g.aboard) return this.still()
       if (g.vision) dt *= 0.35
       round++
-      const near = (list, reach) =>
+      const near = (list, reach, distance = (a) => range(w, a)) =>
         list
-          .map((a) => [range(w, a), a])
+          .map((a) => [distance(a), a])
           .filter(([d]) => d < reach)
           .sort((a, b) => a[0] - b[0])
       const at = (a) => placed(bearing(w, a), range(w, a))
+      encounters(g, dt, near)
       const live = g.actors.filter((a) => !a.dead && !a.eaten)
       const threat = (a) => a.hunter || a.bear
       // Few voices at once, threats first, so the scene stays readable.

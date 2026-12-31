@@ -1,3 +1,4 @@
+import { playerSize } from './player.js'
 import * as T from 'three'
 import { height } from './sim.js'
 
@@ -65,14 +66,14 @@ export function territory(scene) {
 
     side.set(1, 0, 0).applyQuaternion(camera.quaternion)
     start.copy(camera.position).addScaledVector(side, 0.23)
-    start.y -= game.human ? 1 : 0.44
+    start.y -= game.human ? 1 : 0.44 * playerSize
     if (third) {
       const p = game.wolf
-      const back = game.human ? -0.12 : 0.27
-      const flank = game.human ? 0 : 0.138
+      const back = game.human ? -0.12 : 0.27 * playerSize
+      const flank = game.human ? 0 : 0.138 * playerSize
       start.set(
         p.x - back * sin(bodyYaw) + flank * cos(bodyYaw),
-        height(p.x, p.z) + (game.human ? 0.86 : 0.48),
+        height(p.x, p.z) + (game.human ? 0.86 : 0.48 * playerSize),
         p.z + back * cos(bodyYaw) + flank * sin(bodyYaw),
       )
     }

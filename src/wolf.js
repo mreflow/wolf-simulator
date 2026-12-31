@@ -1,5 +1,15 @@
+import { bakedParts } from './geometry-file.js'
 import { wolfSize } from './pack.js'
+import { leap } from './moves.js'
+import {
+  carry,
+  createForms,
+  guardianBuild,
+  guardianRegalia,
+  guardianTime,
+} from './forms.js'
 import * as T from 'three'
+import { hide } from './wildlife/fur.js'
 import { prepared } from './prep.js'
 import { height } from './sim.js'
 import { wolf, wolfBones } from './wildlife/wolf.js'
@@ -17,7 +27,10 @@ function model(pack) {
   const assets = {
     skin,
     under: pack ? null : body.geometry(skin),
-    guard: pack ? null : guardHair(body, coarse ? 5000 : 9500),
+    guard: pack
+      ? null
+      : (bakedParts.get(coarse ? 'Tufts' : 'Guard')?.hair ??
+        guardHair(body, coarse ? 5000 : 9500)),
     coat: wolfHide(),
     inverses: wolfBones.map((b) =>
       new T.Matrix4().makeTranslation(...b.at.map((v) => -v)),
@@ -33,11 +46,17 @@ function model(pack) {
  * Set the transform on this group or on a parent, then call animate().
  *
  * animate({ time, speed, steps, stalk, bite, howl, dig, mark, burrow, turn,
- *           backward, limp?, feed? }, dt)
+ *           backward, limp?, feed?, jump?, form? }, dt)
  *   turn is radians per second, positive to the right.
  *   limp (0..1) and feed (boolean) are optional extras.
+ *   jump is { height, velocity } in metres; form is a formClock() state and
+ *   needs a rig built with { forms: true }. drop is the height above the snow.
  */
-export function createWolf({ ground = height, pack = false } = {}) {
+export function createWolf({
+  ground = height,
+  pack = false,
+  forms = false,
+} = {}) {
   const m = model(pack),
     root = new T.Group(),
     bones = {},
@@ -63,7 +82,7 @@ export function createWolf({ ground = height, pack = false } = {}) {
     root.add(o)
     return o
   }
-  layer(m.skin, m.coat.skin, true)
+  root.hideMesh = layer(m.skin, m.coat.skin, true)
   if (!pack) {
     const under = layer(m.under, m.coat.under, false),
       guard = layer(m.guard, m.coat.guard, false)
@@ -78,6 +97,7 @@ export function createWolf({ ground = height, pack = false } = {}) {
         d > 15 ? 0 : d > 10 ? 4 : d > 5.5 || coarse ? 8 : d > 2.6 ? 12 : 16
     }
   }
+  if (forms) root.forms = createForms(root, skeleton, m.skin)
   const pose = mover(root, bones, at, ground)
   root.animate = (state, dt) => {
     const c = state.bond
@@ -113,6 +133,18 @@ export function createWolf({ ground = height, pack = false } = {}) {
         bones['tail' + i].rotation.y +=
           0.16 * Math.sin(c.time * 8 - i * 0.34 + role)
     }
+    if (state.form) carry(bones, state.form, +state.time || 0, state.bite)
+    if (state.jump) leap(bones, state.jump)
+    root.forms?.update(
+      state.form || {},
+      {
+        time: +state.time || 0,
+        speed: state.speed,
+        air: Math.min(1, (state.jump?.height || 0) * 3),
+        drop: state.drop,
+      },
+      dt,
+    )
     airflow.value.set(
       (+state.time || 0) % 1000,
       Math.min(1, 0.12 + pose.speed / 12),
@@ -127,36 +159,56 @@ export function createWolf({ ground = height, pack = false } = {}) {
       position: l.lock,
     })) ?? []
   root.bones = bones
-  root.dispose = () => skeleton.dispose()
+  root.skeleton = skeleton
+  root.dispose = () => {
+    root.forms?.dispose()
+    skeleton.dispose()
+  }
   return root
 }
 
 export function companions(scene, light) {
+  let alienHide
   const models = [],
     materials = new Set()
+  const prepare = (o) => {
+    if (o.material && !materials.has(o.material)) {
+      light(o.material)
+      materials.add(o.material)
+    }
+  }
   return (game, dt) => {
     let i = 0
+    guardianTime(game.time)
     for (const a of game.wolves) {
       if (Math.hypot(a.x - game.wolf.x, a.z - game.wolf.z) > 54) continue
       if (!models[i]) {
         const m = createWolf({ pack: true })
-        m.traverse((o) => {
-          if (o.material && !materials.has(o.material)) {
-            light(o.material)
-            materials.add(o.material)
-          }
-        })
+        m.traverse(prepare)
         models.push(m)
         scene.add(m)
       }
       const root = models[i++]
       root.visible = true
+      if (a.alien && !alienHide) {
+        alienHide = light(hide({ scale: 1 }))
+        alienHide.color.setHex(0x45d8fa)
+        alienHide.emissive.setHex(0x114362)
+      }
+      root.hideMesh.material = a.alien ? alienHide : packModel.coat.skin
       const size = wolfSize(game, a)
+      // Guardians carry more shoulder than height, and wear their rank.
+      const build = guardianBuild(a)
+      if (a.guardian && !root.regalia) {
+        root.add((root.regalia = guardianRegalia(root.skeleton)))
+        root.regalia.traverse(prepare)
+      }
+      if (root.regalia) root.regalia.visible = !!a.guardian
       const bond = game.courtship?.partner === a ? game.courtship : null
       const dx = 0.5 * Math.sin(a.yaw),
         dz = -0.5 * Math.cos(a.yaw)
       root.position.set(a.x, height(a.x, a.z), a.z)
-      root.scale.setScalar(size)
+      root.scale.set(size * build.x, size * build.y, size * build.z)
       root.rotation.set(
         Math.atan(height(a.x + dx, a.z + dz) - height(a.x - dx, a.z - dz)),
         -a.yaw,
@@ -168,8 +220,8 @@ export function companions(scene, light) {
           time: game.time + (game.courtship?.time || 0),
           bond,
           limp: a.wound ? 0.7 + 0.3 * Math.sin(a.steps * 2) : 0,
-          steps: a.steps / size,
-          speed: a.speed / size,
+          steps: a.steps / (size * build.z),
+          speed: a.speed / (size * build.z),
           feed: !!a.feeding,
           mark: a.mark || 0,
           turn: a.turn,

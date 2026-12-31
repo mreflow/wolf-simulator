@@ -1,9 +1,23 @@
 import * as T from 'three'
 import { seedRandom } from './sim.js'
+import { climateAt } from './land.js'
 
 export const sunDir = new T.Vector3(0.346, 0.387, -1).normalize()
 const sunlight = { value: sunDir }
 const lightState = { value: new T.Vector4() }
+const outback = { value: 0 }
+// How far into the red desert a position lies. Following the climate rather
+// than the region index lets sky, haze and light turn as the ground does.
+export function outbackAt(seed, x, z) {
+  return (
+    1 -
+    T.MathUtils.smoothstep(Math.abs((climateAt(seed, x, z) % 4) - 3), 0.2, 0.75)
+  )
+}
+const coldBounce = new T.Color(0xa3aebc),
+  redBounce = new T.Color(0xc4683f),
+  desertSky = new T.Color(0.88, 0.8, 0.82),
+  dust = new T.Color(0.72, 0.38, 0.22)
 const coldFilter = `
   if(climate.w>.5){
     float lum=dot(gl_FragColor.rgb,vec3(.24,.65,.11));
@@ -26,10 +40,15 @@ export function daylight(g, sun, ambient, scene) {
   ambient.intensity = 1.23 - 0.77 * n + 0.12 * w
   scene.fog.color.setRGB(0.48 - 0.45 * n, 0.61 - 0.55 * n, 0.7 - 0.54 * n)
   scene.fog.density = 0.023 + w * 0.039
+  const red = (outback.value = outbackAt(g.seed, g.wolf.x, g.wolf.z))
+  const lit = red * (1 - 0.85 * n)
+  ambient.color.lerp(desertSky, lit * 0.8)
+  ambient.groundColor.copy(coldBounce).lerp(redBounce, lit)
+  scene.fog.color.lerp(dust, lit * (1 - 0.5 * w))
 }
 const breeze = { value: new T.Vector3() }
 export function sky(manager) {
-  const view = new T.TextureLoader(manager).load('/ridge.png')
+  const view = new T.TextureLoader(manager).load('/ridge.webp')
   view.colorSpace = T.SRGBColorSpace
   view.wrapS = T.MirroredRepeatWrapping
   const dome = new T.Mesh(
@@ -39,13 +58,14 @@ export function sky(manager) {
       depthWrite: false,
       uniforms: {
         climate: lightState,
+        outback,
         sun: sunlight,
         rangeMap: { value: view },
       },
       vertexShader: `varying vec3 ray;
       void main(){ray=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
       fragmentShader: `varying vec3 ray;
-      uniform vec3 sun; uniform vec4 climate;
+      uniform vec3 sun; uniform vec4 climate; uniform float outback;
       uniform sampler2D rangeMap;
       void main(){
         vec3 d=normalize(ray);
@@ -54,6 +74,23 @@ export function sky(manager) {
         vec3 c=texture2D(rangeMap,vec2(abs(fract(arc*.5+.5)*2.-1.),.13+h*.93)).rgb;
         c=mix(c,vec3(.066,.161,.238),smoothstep(.65,1.3,h));
         c=mix(vec3(.48,.585,.65),c,smoothstep(.015,.24,h));
+        if(outback>0.){
+          // Flat-topped buttes under a deep dry-season sky. Whole-number
+          // frequencies keep the skyline continuous all the way around.
+          float turn=atan(d.x,-d.z);
+          float ridge=sin(turn*5.+.7)+.6*sin(turn*11.+2.)+.3*sin(turn*23.);
+          float butte=.018+.052*smoothstep(.35,.5,ridge)+.03*smoothstep(.95,1.05,ridge)+.002*sin(turn*67.);
+          float range=.026+.026*smoothstep(-.1,.25,sin(turn*7.+4.)+.5*sin(turn*17.));
+          vec3 air=mix(vec3(.8,.42,.22),vec3(.18,.4,.7),smoothstep(0.,.36,h));
+          air=mix(air,vec3(.045,.17,.46),smoothstep(.3,1.2,h));
+          float strata=.5+.5*sin(h*310.+sin(turn*31.));
+          vec3 mesa=mix(vec3(.42,.12,.055),vec3(.62,.23,.11),strata);
+          mesa=mix(vec3(.8,.42,.22),mesa,.35+.5*smoothstep(0.,.09,h));
+          vec3 desert=mix(air,vec3(.66,.33,.21),(1.-smoothstep(range-.0015,range+.0015,h))*.7);
+          desert=mix(desert,mesa,1.-smoothstep(butte-.0015,butte+.0015,h));
+          desert=mix(vec3(.8,.42,.22),desert,smoothstep(-.01,.03,h));
+          c=mix(c,desert,outback);
+        }
         float sep=distance(d,sun);
         c+=vec3(1.,.48,.12)*(.38*exp(-sep*3.)+.77*exp(-sep*11.)+3.*exp(-sep*53.));
         c=mix(c,vec3(1.8,1.73,1.35),1.-smoothstep(.014,.018,sep));
@@ -88,8 +125,9 @@ export function winterLight(material, foliage = false) {
     prev.call(this, shader, renderer)
     shader.uniforms.sunBearing = sunlight
     shader.uniforms.climate = lightState
+    shader.uniforms.outback = outback
     shader.fragmentShader =
-      'uniform vec4 climate;uniform vec3 sunBearing;\n' +
+      'uniform vec4 climate;uniform vec3 sunBearing;uniform float outback;\n' +
       shader.fragmentShader.replace(
         '#include <fog_fragment>',
         `
@@ -102,24 +140,30 @@ export function winterLight(material, foliage = false) {
       float fog=1.-exp(-r*(.007+.008*valley)-r*r*.00019);
       vec3 haze=mix(vec3(.61,.715,.782),vec3(.968,.821,.662),halo);
       vec3 mist=mix(haze,vec3(.73,.792,.814),smoothstep(40.,120.,r)*.43);
-      mist=mix(mist,vec3(.62,.701,.77),climate.y);
+      // Fine red dust, clear up close and warm where it gathers far away.
+      mist=mix(mist,mix(vec3(.91,.67,.5),vec3(1.,.81,.58),halo),outback*.9);
+      fog*=1.-.28*outback*(1.-smoothstep(30.,105.,r));
+      mist=mix(mist,mix(vec3(.62,.701,.77),vec3(.69,.52,.43),outback),climate.y);
       mist*=mix(vec3(1.),vec3(.126,.209,.337),climate.x);
       fog=1.-(1.-fog)*exp(-r*climate.y*.054);
       float daylight=(1.-climate.y*.88)*(1.-climate.x*.96);
       gl_FragColor.rgb=mix(gl_FragColor.rgb,mist,fog);
       #if defined(USE_SHADOWMAP) && NUM_DIR_LIGHT_SHADOWS > 0 && defined(SHADOWMAP_TYPE_PCF)
-        if(facing>.63 && r>1.){
+        if(facing>.63 && r>1. && daylight>.11){
+          // Dense storms scatter most of the direct sunlight. Preserve the
+          // same integrated brightness with fewer samples over the ray.
+          int steps=climate.y>.75?4:10;
           vec3 endRay=vDirectionalShadowCoord[0].xyz;
           vec3 startRay=(directionalShadowMatrix[0]*vec4(cameraPosition,1.)).xyz;
           float range=min(26.,r);
-          vec3 stride=(endRay-startRay)*range/(r*10.);
+          vec3 stride=(endRay-startRay)*range/(r*float(steps));
           vec3 samplePos=startRay+stride*interleavedGradientNoise(gl_FragCoord.xy);
           float scatter=0.;
-          for(int k=0;k<10;k++){
+          for(int k=0;k<steps;k++){
             scatter+=texture(directionalShadowMap[0],samplePos);
             samplePos+=stride;
           }
-          gl_FragColor.rgb+=daylight*vec3(1.,.68,.32)*scatter*range*.00162*(halo*.58+glow*.77);
+          gl_FragColor.rgb+=daylight*vec3(1.,.68,.32)*scatter*range*.0162/float(steps)*(halo*.58+glow*.77);
         }
       #endif
       gl_FragColor.rgb+=daylight*vec3(1.,.55,.23)*pow(facing,290.)*.22*smoothstep(1.,7.,r);
@@ -185,6 +229,7 @@ export function drift(scene) {
     time: { value: 0 },
     rain: { value: 0 },
     strength: { value: 0 },
+    outback,
     wind: { value: new T.Vector2() },
     scale: { value: 1 },
   }
@@ -211,27 +256,37 @@ export function drift(scene) {
         opacity=(1.-smoothstep(8.,15.,d))*smoothstep(.33,1.5,d)*(.25+.7*seed);
       }`,
       fragmentShader: `
-      varying float opacity;uniform float rain;
+      varying float opacity;uniform float rain,outback;
       void main(){
         vec2 p=gl_PointCoord-.5;
         p.x+=rain*p.y*.17;p.x*=1.+rain*12.;
         float f=length(p);
 
-        gl_FragColor=vec4(1.-.45*rain,.991-.29*rain,.93,(1.-smoothstep(.08,.5,f))*opacity*(1.-rain*.36));
+        vec3 tone=mix(vec3(1.,.991,.93),vec3(.93,.52,.29),outback*(1.-rain));
+        tone-=vec3(.45,.29,0.)*rain;
+        gl_FragColor=vec4(tone,(1.-smoothstep(.08,.5,f))*opacity*(1.-rain*.36)*(1.-.45*outback*(1.-rain)));
       }`,
     }),
   )
   flakes.frustumCulled = false
   scene.add(flakes)
-  return (game, dt) => {
+  return (game, dt, amount = 1) => {
     breeze.value.set(Math.sin(game.wind), -Math.cos(game.wind), game.time)
     uniforms.scale.value = innerHeight
     const rain = game.weather === 'Rain' ? game.storm : 0
-    uniforms.time.value += dt * (1 + rain * 16 + game.storm * 2)
+    // Outside a storm the desert's motes hang in the air instead of falling.
+    const motes = outback.value
+    uniforms.time.value += dt * (1 - 0.8 * motes + rain * 16 + game.storm * 2)
     uniforms.rain.value = rain
     uniforms.strength.value = game.storm
-    flakes.visible = !game.hidden && (!game.zone || game.storm > 0.1)
-    geo.setDrawRange(0, 2400 + Math.floor(12100 * game.storm))
+    flakes.visible =
+      !game.hidden && (!game.zone || game.storm > 0.1 || motes > 0.05)
+    // Dust thins out with the red ground; storms fill the air as before.
+    const calm = game.zone ? 1300 * motes : 2400
+    geo.setDrawRange(
+      0,
+      Math.floor((calm + (14500 - calm) * game.storm) * amount),
+    )
     uniforms.wind.value.x += Math.sin(game.wind) * dt * (0.6 + game.storm * 7.4)
     uniforms.wind.value.y -= Math.cos(game.wind) * dt * (0.6 + game.storm * 7.4)
   }
@@ -267,13 +322,30 @@ export function snowDetail(material) {
       float closeSnow=1.-smoothstep(1.,10.,length(vViewPosition));
       float drift=texture2D(map,vMapUv*vec2(.44,.87)+.43).r;
       diffuseColor.rgb*=clamp(1.+(powder-.81)*.73*closeSnow+(drift-.81)*.5,.68,1.16);
+      // Vertex colour says what the ground is made of. Ice glints only on
+      // snow; iron sand gains wind ripples and scattered gravel.
+      float tone=max(vColor.r,.001);
+      float snowy=smoothstep(.5,.9,vColor.b/tone);
+      float iron=smoothstep(.6,.8,(vColor.r-vColor.g)/tone);
+      float ripple=0.;
+      if(iron>0.&&closeSnow>0.){
+        vec2 sand=vMapUv*3.8554;
+        ripple=sin(sand.y*8.+1.7*sin(sand.x*.7)+drift*7.);
+        vec2 plot=floor(sand*5.);
+        vec3 grit=fract(vec3(plot.xyx)*vec3(.1031,.1030,.0973));
+        grit+=dot(grit,grit.yzx+33.33);
+        grit=fract((grit.xxy+grit.yzz)*grit.zyx);
+        float gravel=step(.68,grit.z)*(1.-smoothstep(.07,.17,length(fract(sand*5.)-.5-(grit.xy-.5)*.6)));
+        diffuseColor.rgb*=mix(1.,(1.+.1*ripple)*(1.-.42*gravel),iron*closeSnow);
+      }
+      ripple*=iron;
     `,
       )
       .replace(
         '#include <normal_fragment_maps>',
         `
       #include <normal_fragment_maps>
-      vec2 grain=vec2(dFdx(powder),dFdy(powder));
+      vec2 grain=vec2(dFdx(powder),dFdy(powder))+.2*vec2(dFdx(ripple),dFdy(ripple));
       normal=normalize(normal+vec3(grain*closeSnow*.55,0.));
     `,
       )
@@ -288,7 +360,7 @@ export function snowDetail(material) {
       float sparkle=smoothstep(.968,1.,shine)*smoothstep(.88,1.,powder);
       float footprint=length(fwidth(crystals))*156.;
       float resolved=1.-smoothstep(.65,2.,footprint);
-      outgoingLight+=reflectedLight.directDiffuse*sparkle*closeSnow*resolved*1.65;
+      outgoingLight+=reflectedLight.directDiffuse*sparkle*snowy*closeSnow*resolved*1.65;
       #include <opaque_fragment>
     `,
       )
